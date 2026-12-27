@@ -4,6 +4,33 @@
 
 ---
 
+## 效果展示
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/showcase/showcase_night_snow.jpg" alt="暗夜雪地暖光融合" width="100%" /><br />
+      <sub><b>暗夜雪地局部暖光</b> · 低照度环境色匹配、轮廓金边与地面接触阴影</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/showcase/showcase_glass_reflection.jpg" alt="古建门框遮挡与玻璃反光" width="100%" /><br />
+      <sub><b>门框遮挡与玻璃反光</b> · 空间遮挡蒙版、玻璃高光反射叠加与胶片色调</sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/showcase/showcase_backlight_lake.jpg" alt="湖畔强逆光冲光雾" width="100%" /><br />
+      <sub><b>湖畔强逆光光学融合</b> · 自动锁太阳、发丝双层光包裹与径向镜头冲光雾</sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/showcase/showcase_depth_flowers.jpg" alt="前景花丛深度遮挡" width="100%" /><br />
+      <sub><b>前景花丛深度遮挡</b> · 复杂枝叶前景遮挡、浅景深光学匹配与自然边缘融合</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## 核心特性（v1.0.0）
 
 * **二次元高精度抠图与边缘净色**
