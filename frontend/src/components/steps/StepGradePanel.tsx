@@ -78,6 +78,7 @@ const FILM_PRESETS: Array<{
 export const StepGradePanel: React.FC<Props> = ({ onPersistPatch }) => {
   const {
     project,
+    health,
     setProject,
     setBusy,
     notify,
@@ -86,6 +87,7 @@ export const StepGradePanel: React.FC<Props> = ({ onPersistPatch }) => {
   } = useWorkbenchStore(
     useShallow((s) => ({
       project: s.project,
+      health: s.health,
       setProject: s.setProject,
       setBusy: s.setBusy,
       notify: s.notify,
@@ -95,6 +97,8 @@ export const StepGradePanel: React.FC<Props> = ({ onPersistPatch }) => {
   );
 
   if (!project) return null;
+
+  const isLiteMode = health?.inference_backend === "onnx";
 
   const fusion = project.fusion;
   const isOriginalMode =
@@ -275,45 +279,60 @@ export const StepGradePanel: React.FC<Props> = ({ onPersistPatch }) => {
             />
 
             {/* Merged IC-Light Ambient Base (cooperates with directional sunlight without double-darkening) */}
-            <div className="pt-2 border-t border-white/[0.06] space-y-2">
+            <div className={`pt-2 border-t border-white/[0.06] space-y-2 ${isLiteMode ? "opacity-60" : ""}`}>
               <div className="flex items-center justify-between text-[11px]">
                 <span className="text-zinc-300 font-medium">IC-Light 环境补光</span>
-                <span className="text-[10px] font-mono text-zinc-500">SD1.5 · fbc</span>
+                <span className="text-[10px] font-mono text-zinc-500">
+                  {isLiteMode ? "需满血版" : "SD1.5 · fbc"}
+                </span>
               </div>
               <button
                 type="button"
                 onClick={handleComputeAiRelight}
-                disabled={!project.has_cutout}
-                className="w-full h-7 rounded-md bg-white/[0.07] hover:bg-white/[0.13] disabled:opacity-35 text-zinc-100 font-medium flex items-center justify-center gap-1.5 text-[11px] transition"
+                disabled={!project.has_cutout || isLiteMode}
+                title={
+                  isLiteMode
+                    ? "当前为 ONNX 轻量版，请在顶部「设置」中切换为 PyTorch 满血版后使用 IC-Light"
+                    : !project.has_cutout
+                    ? "还差：先完成角色抠图"
+                    : "使用 IC-Light 计算环境光场基底"
+                }
+                className="w-full h-7 rounded-md bg-white/[0.07] hover:bg-white/[0.13] disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-white/[0.07] text-zinc-100 font-medium flex items-center justify-center gap-1.5 text-[11px] transition"
               >
                 <Sparkles className="w-3 h-3 text-amber-300" />
                 <span>
                   {fusion.has_ai_relight_cache ? "重新计算 IC-Light" : "计算 IC-Light 环境光"}
                 </span>
               </button>
-              {fusion.has_ai_relight_cache && (
-                <div className="space-y-2 pt-0.5">
-                  <ToggleSwitch
-                    checked={fusion.ai_relight_enabled}
-                    onChange={(checked) => patchFusion({ ai_relight_enabled: checked })}
-                    label="叠加 IC-Light 环境基底"
-                  />
-                  {fusion.ai_relight_enabled && (
-                    <SliderField
-                      label="补光权重"
-                      value={fusion.ai_relight_strength}
-                      min={0}
-                      max={1}
-                      step={0.02}
-                      defaultValue={0.65}
-                      displayValue={`${Math.round(fusion.ai_relight_strength * 100)}%`}
-                      hint="自动防双重压暗，与上方定向直射协同生效"
-                      onChange={(v) =>
-                        patchFusion({ ai_relight_strength: v, ai_relight_enabled: true })
-                      }
+              {isLiteMode ? (
+                <p className="text-[10px] text-zinc-500 leading-relaxed">
+                  当前为 ONNX 轻量版，IC-Light 需在顶部「设置」中切换为 PyTorch 满血版启用。
+                </p>
+              ) : (
+                fusion.has_ai_relight_cache && (
+                  <div className="space-y-2 pt-0.5">
+                    <ToggleSwitch
+                      checked={fusion.ai_relight_enabled}
+                      onChange={(checked) => patchFusion({ ai_relight_enabled: checked })}
+                      label="叠加 IC-Light 环境基底"
                     />
-                  )}
-                </div>
+                    {fusion.ai_relight_enabled && (
+                      <SliderField
+                        label="补光权重"
+                        value={fusion.ai_relight_strength}
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        defaultValue={0.65}
+                        displayValue={`${Math.round(fusion.ai_relight_strength * 100)}%`}
+                        hint="自动防双重压暗，与上方定向直射协同生效"
+                        onChange={(v) =>
+                          patchFusion({ ai_relight_strength: v, ai_relight_enabled: true })
+                        }
+                      />
+                    )}
+                  </div>
+                )
               )}
             </div>
           </div>

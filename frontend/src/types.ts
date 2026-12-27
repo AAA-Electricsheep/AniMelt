@@ -354,6 +354,7 @@ export interface ProjectState {
 
 export interface HealthInfo {
   status: string;
+  inference_backend?: "onnx" | "pytorch";
   cuda: {
     available: boolean;
     device: string | null;

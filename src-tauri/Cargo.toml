@@ -1,6 +1,6 @@
 [package]
 name = "animelt-workbench"
-version = "1.0.0"
+version = "1.0.1"
 description = "AniMelt — 二次元角色实景融合暗房工作台"
 authors = ["AniMelt"]
 edition = "2021"

@@ -29,6 +29,7 @@ interface Props {
 export const StepCutoutPanel: React.FC<Props> = ({ actionsRef, onPersistPatch }) => {
   const {
     project,
+    health,
     tool,
     showMaskOverlay,
     setProject,
@@ -43,6 +44,7 @@ export const StepCutoutPanel: React.FC<Props> = ({ actionsRef, onPersistPatch })
   } = useWorkbenchStore(
     useShallow((s) => ({
       project: s.project,
+      health: s.health,
       tool: s.tool,
       showMaskOverlay: s.showMaskOverlay,
       setProject: s.setProject,
@@ -63,6 +65,8 @@ export const StepCutoutPanel: React.FC<Props> = ({ actionsRef, onPersistPatch })
   const [confirmClearChar, setConfirmClearChar] = useState(false);
 
   if (!project) return null;
+
+  const isLiteMode = health?.inference_backend === "onnx";
 
   const patchFusion = (patch: Partial<typeof project.fusion>) => {
     updateFusion(patch);
@@ -319,8 +323,10 @@ export const StepCutoutPanel: React.FC<Props> = ({ actionsRef, onPersistPatch })
           const alreadyUpscaled =
             project.upscale_factor >= 2 ||
             Math.max(project.char_width, project.char_height) >= 2400;
-          const upscaleDisabled = !project.char_filename || alreadyUpscaled;
-          const upscaleHint = !project.char_filename
+          const upscaleDisabled = !project.char_filename || alreadyUpscaled || isLiteMode;
+          const upscaleHint = isLiteMode
+            ? "当前为 ONNX 轻量版，清晰度增强需在顶部「设置」中切换为 PyTorch 满血版"
+            : !project.char_filename
             ? "还差：先在步骤 1 导入或生成角色"
             : alreadyUpscaled
             ? `当前清晰度已达标（${project.char_width}×${project.char_height}，${project.upscale_factor}×），避免重复放大`
@@ -387,11 +393,17 @@ export const StepCutoutPanel: React.FC<Props> = ({ actionsRef, onPersistPatch })
         <div className="grid grid-cols-3 gap-1.5 pt-1">
           <button
             type="button"
+            disabled={isLiteMode}
+            title={
+              isLiteMode
+                ? "当前为 ONNX 轻量版，SAM 精准分割需在顶部「设置」中切换为 PyTorch 满血版"
+                : "SAM 点选前景自动生成遮挡蒙版"
+            }
             onClick={() => {
               setSamMode("sam");
               setTool("sam_occlude");
             }}
-            className={`h-8 rounded-md flex items-center justify-center gap-1 text-[11px] font-medium transition ${
+            className={`h-8 rounded-md flex items-center justify-center gap-1 text-[11px] font-medium transition disabled:opacity-35 disabled:cursor-not-allowed ${
               tool === "sam_occlude"
                 ? "bg-zinc-100 text-zinc-950"
                 : "bg-white/[0.05] hover:bg-white/[0.09] text-zinc-300"

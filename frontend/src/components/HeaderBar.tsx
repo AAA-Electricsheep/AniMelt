@@ -140,7 +140,7 @@ export const HeaderBar: React.FC<Props> = ({
     <header className="h-11 bg-[#141416] border-b border-white/[0.07] px-3.5 flex items-center justify-between gap-4 shrink-0 select-none">
       {/* Left: Brand mark + Custom Project Dropdown */}
       <div className="flex items-center gap-2.5 min-w-0">
-        <div className="flex items-center gap-1.5 shrink-0" title="AniMelt v1.0">
+        <div className="flex items-center gap-1.5 shrink-0" title="AniMelt v1.0.1">
           <img
             src="/app-icon.png"
             alt="AniMelt"

@@ -39,6 +39,7 @@ from backend.core.model_manager import (
     delete_model_cache,
     download_model,
     list_models_status,
+    resolve_effective_backend,
     setup_backend_mode,
 )
 from backend.core.project_store import ProjectStore
@@ -84,7 +85,7 @@ from backend.services.workflow_engine import (
     save_custom_workflow,
 )
 
-app = FastAPI(title="AniMelt", version="1.0.0")
+app = FastAPI(title="AniMelt", version="1.0.1")
 
 app.add_middleware(
     CORSMiddleware,
@@ -150,6 +151,7 @@ async def health():
     return {
         "status": "ok",
         "cuda": cuda_info,
+        "inference_backend": resolve_effective_backend(cfg.inference_backend),
         "matting_loaded": matting_engine.is_loaded,
         "matting_model": matting_engine.loaded_model_id or cfg.matting_model,
         "comfyui_connected": comfy_ok,
@@ -1401,6 +1403,11 @@ def delete_candidate(project_id: str, candidate_id: str):
 @app.post("/api/projects/{project_id}/character/upscale", response_model=ProjectState)
 async def upscale_character(project_id: str, req: UpscaleRequest):
     cfg = load_config()
+    if resolve_effective_backend(cfg.inference_backend) == "onnx":
+        raise HTTPException(
+            status_code=400,
+            detail="当前处于 ONNX 轻量版模式，清晰度超分需在「设置 → 推理方案」中切换为 PyTorch 满血版",
+        )
     try:
         state = store.get(project_id)
     except FileNotFoundError:
@@ -1650,6 +1657,11 @@ def fusion_auto_light(project_id: str):
 async def fusion_ai_relight(project_id: str):
     """Run Route 2 (IC-Light fbc) to compute & cache real environment light field (~4s)."""
     cfg = load_config()
+    if resolve_effective_backend(cfg.inference_backend) == "onnx":
+        raise HTTPException(
+            status_code=400,
+            detail="当前处于 ONNX 轻量版模式，IC-Light 环境补光需在「设置 → 推理方案」中切换为 PyTorch 满血版",
+        )
     try:
         state = store.get(project_id)
     except FileNotFoundError:

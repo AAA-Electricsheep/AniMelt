@@ -98,7 +98,7 @@ pip install -r backend/requirements-iclight.txt
 
 ### 2. 启动桌面便携版
 
-从 [Releases](https://github.com/AAA-Electricsheep/AniMelt/releases) 下载 `AniMelt-v1.0.0-win64.exe` 放到项目根目录直接双击运行（自动发现 `.venv` 或 Conda `animelt` 环境，也可通过环境变量 `ANIMELT_PYTHON` 指定解释器；首次运行可在「设置 → 模型与存储」中按需管理模型与切换引擎）。
+从 [Releases](https://github.com/AAA-Electricsheep/AniMelt/releases) 下载 `AniMelt-v1.0.1-win64.exe` 放到项目根目录直接双击运行（自动发现 `.venv` 或 Conda `animelt` 环境，也可通过环境变量 `ANIMELT_PYTHON` 指定解释器；首次运行可在「设置 → 模型与存储」中按需管理模型与切换引擎）。
 
 ---
 

@@ -1097,6 +1097,7 @@ def apply_auto_fusion(
     active_ai_w = 0.0
     if (
         not preserve_native
+        and resolve_effective_backend(load_config().inference_backend) != "onnx"
         and strength > 1e-4
         and fusion.ai_relight_enabled
         and fusion.ai_relight_strength > 1e-4
