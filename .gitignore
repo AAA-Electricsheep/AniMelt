@@ -28,6 +28,11 @@ models_cache/
 .env
 .env.local
 
+# Local dev helper scripts
+start.bat
+dev.bat
+dev.ps1
+
 # Local agent / IDE / OS files
 .agents/
 AGENTS.md

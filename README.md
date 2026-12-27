@@ -61,19 +61,9 @@ pip install -r backend/requirements-pytorch-cu128.txt
 pip install -r backend/requirements.txt
 ```
 
-### 2. 安装前端依赖并构建
+### 2. 启动桌面便携版
 
-```bash
-cd frontend
-npm install
-npm run build
-```
-
-### 3. 启动工作台
-
-* **桌面便携版**：从 [Releases](https://github.com/AAA-Electricsheep/AniMelt/releases) 下载 `AniMelt-v1.0.0-win64.exe` 放到项目根目录直接双击运行（自动发现 `.venv` 或 Conda `2d3d-milet` 环境，也可通过环境变量 `ANIMELT_PYTHON` 指定解释器）。
-* **Web 生产模式**：双击根目录 `start.bat`，自动打开 `http://127.0.0.1:8000`。
-* **热更新开发模式**：双击根目录 `dev.bat`（自动启动 FastAPI `8000` 与 Vite `5173`）。
+从 [Releases](https://github.com/AAA-Electricsheep/AniMelt/releases) 下载 `AniMelt-v1.0.0-win64.exe` 放到项目根目录直接双击运行（自动发现 `.venv` 或 Conda `2d3d-milet` 环境，也可通过环境变量 `ANIMELT_PYTHON` 指定解释器）。
 
 ---
 
