@@ -14,7 +14,7 @@ from backend.models import GenerationParams
 BUILTIN_WORKFLOW_ID = "builtin_anima_kurisu"
 TURBO_LORA_NAME = "anima-turbo-lora-v0.2.safetensors"
 
-SLOT_PATTERN = re.compile(r"\[2d3d:([a-z0-9_]+)\]", flags=re.IGNORECASE)
+SLOT_PATTERN = re.compile(r"\[(?:animelt|2d3d):([a-z0-9_]+)\]", flags=re.IGNORECASE)
 
 SUPPORTED_SLOTS = (
     "positive",
@@ -51,7 +51,7 @@ def _follow_link_node_id(value: Any) -> Optional[str]:
 def resolve_workflow_slot_map(api_graph: dict[str, Any]) -> dict[str, list[str]]:
     """
     Resolve slot_name -> [node_ids].
-    Priority 1: Explicit [2d3d:*] tags in _meta.title.
+    Priority 1: Explicit [animelt:*] tags in _meta.title.
     Priority 2: Automatic graph topology inference for vanilla ComfyUI Export (API) JSONs.
     """
     slot_map: dict[str, list[str]] = {}
@@ -61,7 +61,7 @@ def resolve_workflow_slot_map(api_graph: dict[str, Any]) -> dict[str, list[str]]
         if nid not in arr:
             arr.append(nid)
 
-    # 1. Explicit [2d3d:*] tags
+    # 1. Explicit [animelt:*] tags
     for nid, node in api_graph.items():
         if not isinstance(node, dict):
             continue
@@ -126,7 +126,7 @@ def resolve_workflow_slot_map(api_graph: dict[str, Any]) -> dict[str, list[str]]
         elif is_face and "face_positive" not in slot_map and pos_id and pos_id in api_graph and pos_id not in main_pos_ids:
             _add("face_positive", pos_id)
 
-        # Also sync detailer seeds if no explicit [2d3d:seed] was set on them
+        # Also sync detailer seeds if no explicit [animelt:seed] was set on them
         if "seed" in slot_map and str(nid) not in slot_map["seed"]:
             _add("seed", str(nid))
 
@@ -155,7 +155,7 @@ def resolve_workflow_slot_map(api_graph: dict[str, Any]) -> dict[str, list[str]]
 
 
 def detect_workflow_slots(api_graph: dict[str, Any]) -> list[str]:
-    """Return ordered list of controllable slots (explicit [2d3d:*] + auto-inferred)."""
+    """Return ordered list of controllable slots (explicit [animelt:*] + auto-inferred)."""
     slot_map = resolve_workflow_slot_map(api_graph)
     order = [
         "unet",
@@ -201,7 +201,7 @@ def validate_api_workflow(data: Any) -> tuple[bool, str]:
 def build_builtin_anima_kurisu_api_workflow(
     params: GenerationParams,
     seed: int,
-    filename_prefix: str = "2d3d_milet_gen",
+    filename_prefix: str = "animelt_gen",
 ) -> dict[str, Any]:
     """
     Faithful API-format translation of D:\\2D-generate\\workflows\\anima_kurisu.json.
@@ -221,7 +221,7 @@ def build_builtin_anima_kurisu_api_workflow(
     graph: dict[str, Any] = {
         "1": {
             "class_type": "UNETLoader",
-            "_meta": {"title": "[2d3d:unet] 底模 Anima"},
+            "_meta": {"title": "[animelt:unet] 底模 Anima"},
             "inputs": {
                 "unet_name": unet_name,
                 "weight_dtype": "default",
@@ -257,7 +257,7 @@ def build_builtin_anima_kurisu_api_workflow(
         lora_nid += 1
         graph[nid] = {
             "class_type": "LoraLoaderModelOnly",
-            "_meta": {"title": f"[2d3d:lora_{idx + 1}] LoRA: {lora.name}"},
+            "_meta": {"title": f"[animelt:lora_{idx + 1}] LoRA: {lora.name}"},
             "inputs": {
                 "model": current_model,
                 "lora_name": lora.name,
@@ -291,22 +291,22 @@ def build_builtin_anima_kurisu_api_workflow(
 
     graph["8"] = {
         "class_type": "CLIPTextEncode",
-        "_meta": {"title": "[2d3d:positive] 主正面提示词"},
+        "_meta": {"title": "[animelt:positive] 主正面提示词"},
         "inputs": {"text": pos_text, "clip": ["2", 0]},
     }
     graph["9"] = {
         "class_type": "CLIPTextEncode",
-        "_meta": {"title": "[2d3d:negative] 负面提示词"},
+        "_meta": {"title": "[animelt:negative] 负面提示词"},
         "inputs": {"text": neg_text, "clip": ["2", 0]},
     }
     graph["20"] = {
         "class_type": "CLIPTextEncode",
-        "_meta": {"title": "[2d3d:face_positive] 人脸精修专用正面词"},
+        "_meta": {"title": "[animelt:face_positive] 人脸精修专用正面词"},
         "inputs": {"text": face_pos_text, "clip": ["2", 0]},
     }
     graph["21"] = {
         "class_type": "CLIPTextEncode",
-        "_meta": {"title": "[2d3d:hand_positive] 手部精修专用正面词"},
+        "_meta": {"title": "[animelt:hand_positive] 手部精修专用正面词"},
         "inputs": {"text": hand_pos_text, "clip": ["2", 0]},
     }
 
@@ -314,12 +314,12 @@ def build_builtin_anima_kurisu_api_workflow(
     h = max(512, (int(params.height) // 64) * 64)
     graph["10"] = {
         "class_type": "EmptyLatentImage",
-        "_meta": {"title": "[2d3d:size] 画布尺寸"},
+        "_meta": {"title": "[animelt:size] 画布尺寸"},
         "inputs": {"width": w, "height": h, "batch_size": 1},
     }
     graph["11"] = {
         "class_type": "KSampler",
-        "_meta": {"title": "[2d3d:seed] 主采样器 KSampler"},
+        "_meta": {"title": "[animelt:seed] 主采样器 KSampler"},
         "inputs": {
             "model": current_model,
             "seed": int(seed),
@@ -441,7 +441,7 @@ def build_builtin_anima_kurisu_api_workflow(
 
     graph["13"] = {
         "class_type": "SaveImage",
-        "_meta": {"title": "[2d3d:save] 保存精修成图"},
+        "_meta": {"title": "[animelt:save] 保存精修成图"},
         "inputs": {
             "images": current_image,
             "filename_prefix": filename_prefix,
@@ -454,13 +454,13 @@ def inject_custom_workflow(
     template_graph: dict[str, Any],
     params: GenerationParams,
     seed: int,
-    filename_prefix: str = "2d3d_milet_gen",
+    filename_prefix: str = "animelt_gen",
     pose_image_name: Optional[str] = None,
     depth_image_name: Optional[str] = None,
 ) -> dict[str, Any]:
     """
     Dynamically fill semantic slots in an arbitrary ComfyUI API JSON workflow.
-    Supports both explicit [2d3d:*] title tags and automatic topology inference.
+    Supports both explicit [animelt:*] title tags and automatic topology inference.
     All unmarked nodes and parameters pass through untouched.
     """
     graph = copy.deepcopy(template_graph)
@@ -745,7 +745,7 @@ def save_custom_workflow(name: str, raw_json_text: str) -> dict[str, Any]:
     meta = {
         "id": wf_id,
         "name": (name or "自定义 API 工作流").strip()[:48],
-        "description": f"识别到 {len(slots)} 个槽位" if slots else "纯透传 API 工作流（未标注 [2d3d:*] 槽位）",
+        "description": f"识别到 {len(slots)} 个槽位" if slots else "纯透传 API 工作流（未标注 [animelt:*] 槽位）",
         "builtin": False,
         "slots": slots,
     }
@@ -772,7 +772,7 @@ def delete_custom_workflow(wf_id: str) -> bool:
 def build_execution_graph(
     params: GenerationParams,
     seed: int,
-    filename_prefix: str = "2d3d_milet_gen",
+    filename_prefix: str = "animelt_gen",
     pose_image_name: Optional[str] = None,
     depth_image_name: Optional[str] = None,
 ) -> dict[str, Any]:

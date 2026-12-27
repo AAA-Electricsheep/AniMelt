@@ -138,7 +138,7 @@ function applyCameraPitchToPrompts(
   return { positive_prompt: nextPos, negative_prompt: nextNeg };
 }
 
-const POSE_INIT_STORAGE_KEY = "2d3d_pose_auto_inited_v1";
+const POSE_INIT_STORAGE_KEY = "animelt_pose_auto_inited_v1";
 
 function hasAutoInitedPose(key: string): boolean {
   try {

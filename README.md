@@ -51,8 +51,8 @@
 ### 1. 安装 Python 依赖（推荐 Conda）
 
 ```bash
-conda create -n 2d3d-milet python=3.12 -y
-conda activate 2d3d-milet
+conda create -n animelt python=3.12 -y
+conda activate animelt
 
 # 安装与显卡匹配的 PyTorch（示例为 CUDA 12.8，请按需替换）
 pip install -r backend/requirements-pytorch-cu128.txt
@@ -63,7 +63,7 @@ pip install -r backend/requirements.txt
 
 ### 2. 启动桌面便携版
 
-从 [Releases](https://github.com/AAA-Electricsheep/AniMelt/releases) 下载 `AniMelt-v1.0.0-win64.exe` 放到项目根目录直接双击运行（自动发现 `.venv` 或 Conda `2d3d-milet` 环境，也可通过环境变量 `ANIMELT_PYTHON` 指定解释器）。
+从 [Releases](https://github.com/AAA-Electricsheep/AniMelt/releases) 下载 `AniMelt-v1.0.0-win64.exe` 放到项目根目录直接双击运行（自动发现 `.venv` 或 Conda `animelt` 环境，也可通过环境变量 `ANIMELT_PYTHON` 指定解释器）。
 
 ---
 

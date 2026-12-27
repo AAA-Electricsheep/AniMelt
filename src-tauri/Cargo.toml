@@ -6,7 +6,7 @@ authors = ["AniMelt"]
 edition = "2021"
 
 [lib]
-name = "milet_2d3d_workbench_lib"
+name = "animelt_workbench_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]

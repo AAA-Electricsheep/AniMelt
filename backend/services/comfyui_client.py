@@ -253,7 +253,7 @@ async def upload_image_to_comfyui(
         rgb.save(buf, format="PNG")
         data = buf.getvalue()
 
-    fname = f"2d3d_ctrl_{uuid.uuid4().hex[:8]}.png"
+    fname = f"animelt_ctrl_{uuid.uuid4().hex[:8]}.png"
     resp = await client.post(
         f"{base_url}/upload/image",
         files={"image": (fname, data, "image/png")},
@@ -386,7 +386,7 @@ class GenerationJobManager:
                     workflow = build_execution_graph(
                         params=params,
                         seed=seed,
-                        filename_prefix=f"milet_{job.project_id}",
+                        filename_prefix=f"animelt_{job.project_id}",
                         pose_image_name=pose_img_name,
                         depth_image_name=depth_img_name,
                     )

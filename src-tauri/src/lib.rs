@@ -68,7 +68,7 @@ fn find_python_exe(project_root: &Path) -> PathBuf {
             return p;
         }
     }
-    // Discover Conda environment `2d3d-milet` dynamically via `conda info --base`
+    // Discover Conda environment `animelt` dynamically via `conda info --base`
     let mut conda_cmd = Command::new("conda");
     conda_cmd
         .args(["info", "--base"])
@@ -80,12 +80,14 @@ fn find_python_exe(project_root: &Path) -> PathBuf {
         if out.status.success() {
             let base = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if !base.is_empty() {
-                let p = PathBuf::from(base)
-                    .join("envs")
-                    .join("2d3d-milet")
-                    .join("python.exe");
-                if p.exists() {
-                    return p;
+                for env_name in ["animelt", "2d3d-milet"] {
+                    let p = PathBuf::from(&base)
+                        .join("envs")
+                        .join(env_name)
+                        .join("python.exe");
+                    if p.exists() {
+                        return p;
+                    }
                 }
             }
         }
