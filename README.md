@@ -1,4 +1,4 @@
-# 次元暗房 · AniMelt
+# AniMelt
 
 一款面向二次元角色与实拍照片融合的本地暗房工作台（**Tauri v2 + React 18 + FastAPI + PyTorch**），兼顾高精度 AI 抠图净色、非破坏性遮挡与真实物理光影胶片调色。
 

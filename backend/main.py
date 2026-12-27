@@ -78,7 +78,7 @@ from backend.services.workflow_engine import (
     save_custom_workflow,
 )
 
-app = FastAPI(title="次元暗房 · AniMelt", version="1.0.0")
+app = FastAPI(title="AniMelt", version="1.0.0")
 
 app.add_middleware(
     CORSMiddleware,
