@@ -39,6 +39,7 @@ from backend.core.model_manager import (
     delete_model_cache,
     download_model,
     list_models_status,
+    setup_backend_mode,
 )
 from backend.core.project_store import ProjectStore
 from backend.core.sam_occlusion import sam_engine
@@ -207,6 +208,28 @@ def api_delete_model(model_id: str):
         raise HTTPException(status_code=500, detail=f"清理缓存失败: {exc}") from exc
     cfg = load_config()
     return {"result": res, "status": list_models_status(cfg.inference_backend)}
+
+
+@app.post("/api/models/setup/{mode}")
+def api_setup_backend_mode(mode: str):
+    """One-click configure & activate either 'onnx' (lightweight) or 'pytorch' (full) mode."""
+    try:
+        res = setup_backend_mode(mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+    cfg = load_config()
+    cfg.inference_backend = res["mode"]
+    save_config(cfg)
+    matting_engine.unload()
+    depth_engine.unload()
+    return {
+        "result": res,
+        "config": cfg,
+        "status": list_models_status(cfg.inference_backend),
+    }
 
 
 _VISION_MODEL_RE = __import__("re").compile(

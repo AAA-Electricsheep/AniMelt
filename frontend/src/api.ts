@@ -83,6 +83,13 @@ export const api = {
       { method: "DELETE" }
     ),
 
+  setupBackendMode: (mode: "onnx" | "pytorch") =>
+    jsonFetch<{
+      result: { mode: "onnx" | "pytorch"; steps_done: string[]; message: string };
+      config: AppConfig;
+      status: ModelsStatusResponse;
+    }>(`/api/models/setup/${mode}`, { method: "POST" }),
+
   fetchVlmModels: (api_base: string, api_key: string) =>
     jsonFetch<VlmModelsResponse>("/api/vlm/models", {
       method: "POST",

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import importlib
 import shutil
+import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -92,6 +95,7 @@ MODEL_SPECS_BY_ID: dict[str, ModelSpec] = {m.id: m for m in MODEL_SPECS}
 
 def detect_runtime_capabilities(preferred_backend: str = "auto") -> dict[str, Any]:
     """Detect available inference backends (PyTorch CUDA / ONNX Runtime DirectML / CUDA / CPU)."""
+    importlib.invalidate_caches()
     torch_available = False
     cuda_available = False
     diffusers_available = False
@@ -301,4 +305,57 @@ def delete_model_cache(model_id: str) -> dict[str, Any]:
         "id": spec.id,
         "freed_mb": round(freed / (1024 * 1024), 1),
         "downloaded": False,
+    }
+
+
+def setup_backend_mode(mode: str) -> dict[str, Any]:
+    """One-click setup for 'onnx' (lightweight) or 'pytorch' (full) mode.
+
+    - onnx: installs onnxruntime-directml if missing, downloads core ONNX FP16 models.
+    - pytorch: verifies torch is installed, downloads core PyTorch models.
+    """
+    target = mode.strip().lower()
+    if target not in ("onnx", "pytorch"):
+        raise ValueError(f"不支持的模式: {mode}")
+
+    steps_done: list[str] = []
+    caps = detect_runtime_capabilities(target)
+
+    if target == "onnx":
+        if not caps["onnx_available"]:
+            pkg = "onnxruntime-directml>=1.19.0" if sys.platform == "win32" else "onnxruntime>=1.19.0"
+            proc = subprocess.run(
+                [sys.executable, "-m", "pip", "install", "--quiet", pkg],
+                capture_output=True,
+                text=True,
+                timeout=300,
+            )
+            if proc.returncode != 0:
+                err_msg = (proc.stderr or proc.stdout or "").strip()[-400:]
+                raise RuntimeError(f"自动安装 {pkg} 失败: {err_msg}")
+            importlib.invalidate_caches()
+            steps_done.append(f"已安装 {pkg}")
+
+        for mid in ("birefnet_onnx", "depth_onnx"):
+            spec = MODEL_SPECS_BY_ID[mid]
+            downloaded, _ = _is_spec_downloaded(spec)
+            if not downloaded:
+                download_model(mid)
+                steps_done.append(f"已下载 {spec.name}")
+    else:
+        if not caps["torch_available"]:
+            raise RuntimeError(
+                "当前 Python 环境未安装 PyTorch，请先运行 pip install -r backend/requirements-pytorch-cu128.txt 与 requirements.txt"
+            )
+        for mid in ("birefnet_pt", "depth_pt"):
+            spec = MODEL_SPECS_BY_ID[mid]
+            downloaded, _ = _is_spec_downloaded(spec)
+            if not downloaded:
+                download_model(mid)
+                steps_done.append(f"已下载 {spec.name}")
+
+    return {
+        "mode": target,
+        "steps_done": steps_done,
+        "message": "、".join(steps_done) if steps_done else "核心运行库与模型已全部就绪",
     }
