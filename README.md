@@ -9,22 +9,18 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/showcase/showcase_night_snow.jpg" alt="暗夜雪地暖光融合" width="100%" /><br />
-      <sub><b>暗夜雪地局部暖光</b> · 低照度环境色匹配、轮廓金边与地面接触阴影</sub>
+      <img src="docs/showcase/showcase_night_snow.jpg" alt="showcase 1" width="100%" />
     </td>
     <td align="center" width="50%">
-      <img src="docs/showcase/showcase_glass_reflection.jpg" alt="古建门框遮挡与玻璃反光" width="100%" /><br />
-      <sub><b>门框遮挡与玻璃反光</b> · 空间遮挡蒙版、玻璃高光反射叠加与胶片色调</sub>
+      <img src="docs/showcase/showcase_glass_reflection.jpg" alt="showcase 2" width="100%" />
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
-      <img src="docs/showcase/showcase_backlight_lake.jpg" alt="湖畔强逆光冲光雾" width="100%" /><br />
-      <sub><b>湖畔强逆光光学融合</b> · 自动锁太阳、发丝双层光包裹与径向镜头冲光雾</sub>
+      <img src="docs/showcase/showcase_backlight_lake.jpg" alt="showcase 3" width="100%" />
     </td>
     <td align="center" width="50%">
-      <img src="docs/showcase/showcase_depth_flowers.jpg" alt="前景花丛深度遮挡" width="100%" /><br />
-      <sub><b>前景花丛深度遮挡</b> · 复杂枝叶前景遮挡、浅景深光学匹配与自然边缘融合</sub>
+      <img src="docs/showcase/showcase_depth_flowers.jpg" alt="showcase 4" width="100%" />
     </td>
   </tr>
 </table>
