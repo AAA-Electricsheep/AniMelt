@@ -273,6 +273,7 @@ export interface VlmModelsResponse {
 export interface AppConfig {
   comfyui_url: string;
   comfyui_dir: string;
+  inference_backend?: "auto" | "onnx" | "pytorch";
   matting_model: string;
   matting_resolution: number;
   auto_unload_vram: boolean;
@@ -282,6 +283,37 @@ export interface AppConfig {
   vlm_model: string;
   vlm_active_profile_id?: string;
   vlm_profiles?: VlmProfile[];
+}
+
+export interface RuntimeCapabilities {
+  preferred_backend: string;
+  effective_backend: "onnx" | "pytorch" | "none";
+  torch_available: boolean;
+  cuda_available: boolean;
+  diffusers_available: boolean;
+  onnx_available: boolean;
+  onnx_providers: string[];
+}
+
+export interface ModelStatusItem {
+  id: string;
+  name: string;
+  category: "core" | "optional";
+  backend: "onnx" | "pytorch";
+  repo_id: string;
+  est_size_mb: number;
+  size_mb: number;
+  downloaded: boolean;
+  supported: boolean;
+  unsupported_reason: string;
+  description: string;
+}
+
+export interface ModelsStatusResponse {
+  runtime: RuntimeCapabilities;
+  total_cache_mb: number;
+  cache_dir: string;
+  models: ModelStatusItem[];
 }
 
 export interface ProjectState {

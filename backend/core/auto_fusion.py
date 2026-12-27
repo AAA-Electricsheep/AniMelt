@@ -10,26 +10,33 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from backend.config import MODELS_CACHE_DIR
+from backend.config import MODELS_CACHE_DIR, load_config
+from backend.core.model_manager import resolve_effective_backend, select_onnx_providers
 from backend.models import FusionSettings, ProjectState
 
 
 class DepthEngine:
-    """Lazy-loaded Depth Anything V2 Small (~95MB) for character 3D normals & background depth."""
+    """Lazy-loaded Depth Anything V2 Small supporting ONNX FP16 (49MB) and PyTorch (95MB)."""
 
     MODEL_ID = "depth-anything/Depth-Anything-V2-Small-hf"
+    ONNX_REPO = "onnx-community/depth-anything-v2-small"
+    ONNX_FILE = "onnx/model_fp16.onnx"
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._pipe = None
+        self._onnx_session = None
+        self._backend: Optional[str] = None
 
     @property
     def is_loaded(self) -> bool:
-        return self._pipe is not None
+        return self._pipe is not None or self._onnx_session is not None
 
-    def _ensure_loaded(self) -> None:
-        if self._pipe is not None:
+    def _ensure_loaded_pytorch(self) -> None:
+        if self._pipe is not None and self._backend == "pytorch":
             return
+        if self.is_loaded:
+            self._unload_unlocked()
         import torch
         from transformers import pipeline
 
@@ -40,31 +47,81 @@ class DepthEngine:
             device=device,
             model_kwargs={"cache_dir": str(MODELS_CACHE_DIR)},
         )
+        self._backend = "pytorch"
+
+    def _ensure_loaded_onnx(self) -> None:
+        if self._onnx_session is not None and self._backend == "onnx":
+            return
+        if self.is_loaded:
+            self._unload_unlocked()
+        import onnxruntime as ort
+        from huggingface_hub import hf_hub_download
+
+        onnx_path = hf_hub_download(
+            repo_id=self.ONNX_REPO,
+            filename=self.ONNX_FILE,
+            cache_dir=str(MODELS_CACHE_DIR),
+        )
+        providers = select_onnx_providers()
+        sess_opts = ort.SessionOptions()
+        sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        self._onnx_session = ort.InferenceSession(
+            onnx_path, sess_options=sess_opts, providers=providers
+        )
+        self._backend = "onnx"
 
     def _unload_unlocked(self) -> None:
         if self._pipe is not None:
             del self._pipe
             self._pipe = None
-            gc.collect()
-            try:
-                import torch
+        if self._onnx_session is not None:
+            del self._onnx_session
+            self._onnx_session = None
+        self._backend = None
+        gc.collect()
+        try:
+            import torch
 
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
-            except Exception:
-                pass
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
 
     def unload(self) -> None:
         with self._lock:
             self._unload_unlocked()
 
-    def predict_depth(self, pil_rgb: Image.Image, auto_unload: bool = False) -> np.ndarray:
+    def predict_depth(
+        self,
+        pil_rgb: Image.Image,
+        auto_unload: bool = False,
+        backend: Optional[str] = None,
+    ) -> np.ndarray:
         """Return normalized float32 depth in [0, 1] where 1=closer, 0=farther."""
+        pref = backend or load_config().inference_backend
+        eff_backend = resolve_effective_backend(pref)
+
         with self._lock:
-            self._ensure_loaded()
-            assert self._pipe is not None
-            out = self._pipe(pil_rgb.convert("RGB"))
-            depth = np.array(out["depth"], dtype=np.float32)
+            if eff_backend == "onnx":
+                self._ensure_loaded_onnx()
+                assert self._onnx_session is not None
+                rgb_np = np.array(pil_rgb.convert("RGB"), dtype=np.uint8)
+                # Depth Anything V2 standard 518x518 ViT-S/14 input
+                inp_img = cv2.resize(rgb_np, (518, 518), interpolation=cv2.INTER_CUBIC)
+                mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+                std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+                inp_f = ((inp_img.astype(np.float32) / 255.0) - mean) / std
+                inp_nchw = np.transpose(inp_f, (2, 0, 1))[None, ...]
+                in_meta = self._onnx_session.get_inputs()[0]
+                in_dtype = np.float16 if "float16" in str(in_meta.type) else np.float32
+                out = self._onnx_session.run(None, {in_meta.name: inp_nchw.astype(in_dtype)})
+                depth = out[0].astype(np.float32).squeeze()
+            else:
+                self._ensure_loaded_pytorch()
+                assert self._pipe is not None
+                out = self._pipe(pil_rgb.convert("RGB"))
+                depth = np.array(out["depth"], dtype=np.float32)
+
             if depth.shape[:2] != (pil_rgb.height, pil_rgb.width):
                 depth = cv2.resize(
                     depth, (pil_rgb.width, pil_rgb.height), interpolation=cv2.INTER_CUBIC
@@ -119,15 +176,30 @@ class ICLightEngine:
         tokenizer = CLIPTokenizer.from_pretrained(
             self.BASE_ID, subfolder="tokenizer", cache_dir=cache_dir
         )
-        text_encoder = CLIPTextModel.from_pretrained(
-            self.BASE_ID, subfolder="text_encoder", torch_dtype=dtype, cache_dir=cache_dir
-        )
-        vae = AutoencoderKL.from_pretrained(
-            self.BASE_ID, subfolder="vae", torch_dtype=dtype, cache_dir=cache_dir
-        )
-        unet = UNet2DConditionModel.from_pretrained(
-            self.BASE_ID, subfolder="unet", torch_dtype=dtype, cache_dir=cache_dir
-        )
+
+        def _load_fp16_prefer(cls, subfolder: str):
+            """Prefer FP16 variant weights to halve disk footprint when available."""
+            if dtype == torch.float16:
+                try:
+                    return cls.from_pretrained(
+                        self.BASE_ID,
+                        subfolder=subfolder,
+                        torch_dtype=dtype,
+                        variant="fp16",
+                        cache_dir=cache_dir,
+                    )
+                except Exception:
+                    pass
+            return cls.from_pretrained(
+                self.BASE_ID,
+                subfolder=subfolder,
+                torch_dtype=dtype,
+                cache_dir=cache_dir,
+            )
+
+        text_encoder = _load_fp16_prefer(CLIPTextModel, "text_encoder")
+        vae = _load_fp16_prefer(AutoencoderKL, "vae")
+        unet = _load_fp16_prefer(UNet2DConditionModel, "unet")
 
         # Expand conv_in from 4 -> 12 channels (noise + fg_latent + bg_latent)
         with torch.no_grad():

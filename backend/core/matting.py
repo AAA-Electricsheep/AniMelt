@@ -9,34 +9,44 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from backend.config import MODELS_CACHE_DIR
+from backend.config import MODELS_CACHE_DIR, load_config
+from backend.core.model_manager import resolve_effective_backend, select_onnx_providers
 
 
 class MattingEngine:
-    """Lazy-loaded BiRefNet_HR-matting engine with explicit VRAM unload."""
+    """Lazy-loaded BiRefNet engine supporting both ONNX FP16 (DirectML/CUDA) and PyTorch CUDA."""
+
+    ONNX_REPO = "onnx-community/BiRefNet-ONNX"
+    ONNX_FILE = "onnx/model_fp16.onnx"
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._model = None
+        self._onnx_session = None
         self._model_id: Optional[str] = None
+        self._backend: Optional[str] = None
         self._device: Optional[str] = None
 
     @property
     def is_loaded(self) -> bool:
-        return self._model is not None
+        return self._model is not None or self._onnx_session is not None
 
     @property
     def loaded_model_id(self) -> Optional[str]:
         return self._model_id
 
-    def _ensure_loaded(self, model_id: str) -> None:
+    @property
+    def active_backend(self) -> Optional[str]:
+        return self._backend
+
+    def _ensure_loaded_pytorch(self, model_id: str) -> None:
         import torch
         from transformers import AutoModelForImageSegmentation
 
-        if self._model is not None and self._model_id == model_id:
+        if self._model is not None and self._model_id == model_id and self._backend == "pytorch":
             return
 
-        if self._model is not None:
+        if self.is_loaded:
             self._unload_unlocked()
 
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -53,23 +63,53 @@ class MattingEngine:
 
         self._model = model
         self._model_id = model_id
+        self._backend = "pytorch"
         self._device = device
+
+    def _ensure_loaded_onnx(self) -> None:
+        import onnxruntime as ort
+        from huggingface_hub import hf_hub_download
+
+        if self._onnx_session is not None and self._backend == "onnx":
+            return
+
+        if self.is_loaded:
+            self._unload_unlocked()
+
+        onnx_path = hf_hub_download(
+            repo_id=self.ONNX_REPO,
+            filename=self.ONNX_FILE,
+            cache_dir=str(MODELS_CACHE_DIR),
+        )
+        providers = select_onnx_providers()
+        sess_opts = ort.SessionOptions()
+        sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        self._onnx_session = ort.InferenceSession(
+            onnx_path, sess_options=sess_opts, providers=providers
+        )
+        self._model_id = f"{self.ONNX_REPO}/{self.ONNX_FILE}"
+        self._backend = "onnx"
+        self._device = self._onnx_session.get_providers()[0]
 
     def _unload_unlocked(self) -> None:
         if self._model is not None:
             del self._model
             self._model = None
-            self._model_id = None
-            self._device = None
-            gc.collect()
-            try:
-                import torch
+        if self._onnx_session is not None:
+            del self._onnx_session
+            self._onnx_session = None
+        self._model_id = None
+        self._backend = None
+        self._device = None
+        gc.collect()
+        try:
+            import torch
 
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
-                    torch.cuda.ipc_collect()
-            except Exception:
-                pass
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+                torch.cuda.ipc_collect()
+        except Exception:
+            pass
 
     def unload(self) -> None:
         with self._lock:
@@ -81,15 +121,15 @@ class MattingEngine:
         model_id: str = "ZhengPeng7/BiRefNet_HR-matting",
         resolution: int = 1536,
         auto_unload: bool = False,
+        backend: Optional[str] = None,
     ) -> np.ndarray:
         """Predict soft alpha matte in [0, 255] uint8 matching rgb_image size."""
-        import torch
-        from torchvision import transforms
+        pref = backend or load_config().inference_backend
+        eff_backend = resolve_effective_backend(pref)
 
-        # BiRefNet expects dimensions divisible by 32.
-        # Use aspect-preserving letterbox with BORDER_REPLICATE padding to avoid
-        # aspect-ratio distortion on tall anime portraits and preserve fine hair strands.
-        res = max(512, min(2048, (int(resolution) // 32) * 32))
+        # ONNX BiRefNet uses standard 1024x1024 spatial input; PyTorch BiRefNet_HR supports up to 2048px
+        target_res = 1024 if eff_backend == "onnx" else resolution
+        res = max(512, min(2048, (int(target_res) // 32) * 32))
         orig_w, orig_h = rgb_image.size
         rgb_np = np.array(rgb_image.convert("RGB"), dtype=np.uint8)
 
@@ -111,33 +151,60 @@ class MattingEngine:
             pad_right,
             borderType=cv2.BORDER_REPLICATE,
         )
-        padded_pil = Image.fromarray(padded_np, mode="RGB")
 
-        transform = transforms.Compose(
-            [
-                transforms.ToTensor(),
-                transforms.Normalize(
-                    mean=[0.485, 0.456, 0.406],
-                    std=[0.229, 0.224, 0.225],
-                ),
-            ]
-        )
+        if eff_backend == "onnx":
+            # ImageNet normalize in pure NumPy (zero PyTorch/torchvision dependency)
+            mean = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+            std = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+            inp_np = ((padded_np.astype(np.float32) / 255.0) - mean) / std
+            inp_nchw = np.transpose(inp_np, (2, 0, 1))[None, ...]
 
-        with self._lock:
-            self._ensure_loaded(model_id)
-            assert self._model is not None
-            assert self._device is not None
+            with self._lock:
+                self._ensure_loaded_onnx()
+                assert self._onnx_session is not None
+                in_meta = self._onnx_session.get_inputs()[0]
+                in_dtype = np.float16 if "float16" in str(in_meta.type) else np.float32
+                outputs = self._onnx_session.run(
+                    None, {in_meta.name: inp_nchw.astype(in_dtype)}
+                )
+                raw = outputs[-1].astype(np.float32).squeeze()
+                # Apply sigmoid if output is logits outside [0, 1]
+                if float(raw.min()) < -0.05 or float(raw.max()) > 1.05:
+                    pred = 1.0 / (1.0 + np.exp(-np.clip(raw, -20.0, 20.0)))
+                else:
+                    pred = np.clip(raw, 0.0, 1.0)
+                if auto_unload:
+                    self._unload_unlocked()
+        else:
+            import torch
+            from torchvision import transforms
 
-            inp = transform(padded_pil).unsqueeze(0).to(self._device)
-            if self._device == "cuda":
-                inp = inp.half()
+            padded_pil = Image.fromarray(padded_np, mode="RGB")
+            transform = transforms.Compose(
+                [
+                    transforms.ToTensor(),
+                    transforms.Normalize(
+                        mean=[0.485, 0.456, 0.406],
+                        std=[0.229, 0.224, 0.225],
+                    ),
+                ]
+            )
 
-            with torch.no_grad():
-                preds = self._model(inp)[-1].sigmoid().float().cpu()
+            with self._lock:
+                self._ensure_loaded_pytorch(model_id)
+                assert self._model is not None
+                assert self._device is not None
 
-            pred = preds[0].squeeze().numpy()
-            if auto_unload:
-                self._unload_unlocked()
+                inp = transform(padded_pil).unsqueeze(0).to(self._device)
+                if self._device == "cuda":
+                    inp = inp.half()
+
+                with torch.no_grad():
+                    preds = self._model(inp)[-1].sigmoid().float().cpu()
+
+                pred = preds[0].squeeze().numpy()
+                if auto_unload:
+                    self._unload_unlocked()
 
         # Crop back to the unpadded valid content region before resizing to original size
         pred_valid = pred[pad_top : pad_top + new_h, pad_left : pad_left + new_w]

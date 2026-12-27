@@ -87,6 +87,7 @@ def default_vlm_profiles() -> list[VlmProfile]:
 class AppConfig(BaseModel):
     comfyui_url: str = "http://127.0.0.1:8188"
     comfyui_dir: str = ""
+    inference_backend: str = "auto"  # "auto" | "onnx" | "pytorch"
     matting_model: str = "ZhengPeng7/BiRefNet_HR-matting"
     matting_resolution: int = 1536
     auto_unload_vram: bool = True

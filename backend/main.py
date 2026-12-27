@@ -35,6 +35,11 @@ from backend.core.matting import (
     predict_manga_solid_alpha,
     save_rgba_png,
 )
+from backend.core.model_manager import (
+    delete_model_cache,
+    download_model,
+    list_models_status,
+)
 from backend.core.project_store import ProjectStore
 from backend.core.sam_occlusion import sam_engine
 from backend.core.upscaler import anime_upscaler
@@ -158,7 +163,50 @@ def get_config():
 
 @app.put("/api/config", response_model=AppConfig)
 def update_config(cfg: AppConfig):
-    return save_config(cfg)
+    saved = save_config(cfg)
+    # If inference backend changed, unload cached sessions so next run uses the newly chosen backend
+    matting_engine.unload()
+    depth_engine.unload()
+    return saved
+
+
+@app.get("/api/models/status")
+def get_models_status():
+    cfg = load_config()
+    return list_models_status(cfg.inference_backend)
+
+
+@app.post("/api/models/{model_id}/download")
+def api_download_model(model_id: str):
+    try:
+        res = download_model(model_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"模型下载失败: {exc}") from exc
+    cfg = load_config()
+    return {"result": res, "status": list_models_status(cfg.inference_backend)}
+
+
+@app.delete("/api/models/{model_id}")
+def api_delete_model(model_id: str):
+    # Unload active engine first to release Windows file handles cleanly
+    if model_id in ("birefnet_onnx", "birefnet_pt"):
+        matting_engine.unload()
+    elif model_id in ("depth_onnx", "depth_pt"):
+        depth_engine.unload()
+    elif model_id == "sam":
+        sam_engine.unload()
+    elif model_id == "iclight":
+        iclight_engine.unload()
+    try:
+        res = delete_model_cache(model_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"清理缓存失败: {exc}") from exc
+    cfg = load_config()
+    return {"result": res, "status": list_models_status(cfg.inference_backend)}
 
 
 _VISION_MODEL_RE = __import__("re").compile(

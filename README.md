@@ -48,28 +48,41 @@
 
 ## 存储空间与硬件需求评估
 
-所有 AI 模型均采用**按需懒加载与本地缓存**（保存在 `models_cache/`），仅在首次触发对应功能时下载，并支持用后自动释放显存：
+AniMelt 支持 **ONNX FP16 轻量版（推荐，不阉割核心画质）** 与 **PyTorch CUDA 满血版** 双推理引擎，且所有模型均采用**按需下载**，可在工作台「设置 → 模型与存储」中随时查看占用、按需下载或一键清理缓存：
 
-| 组件 / 模型 | 是否必选 | 实测磁盘占用 | 说明 |
+| 安装模式 | 底层引擎 | 实测总占用（含运行库 + 核心模型） | 适用场景 |
+| :--- | :--- | :---: | :--- |
+| **轻量完整版（推荐）** | `ONNX Runtime DirectML` + 原版 **FP16 ONNX** | **`~500 – 600 MB`** | **免装 PyTorch / CUDA**，N卡 / A卡 / 核显通用，完整支持高精度抠图、法线打光、深度遮挡与胶片滤镜 |
+| **满血 CUDA 版（扩展）** | `PyTorch CUDA` + 原版模型 | **`~5.4 GB`**（全选可选模型约 `~8.5 GB`） | 支持最高 2048px 抠图及可选扩展（SAM 点选遮挡、IC-Light AI 环境光场、动漫超分） |
+
+### 单项组件与模型体积明细
+
+| 组件 / 模型 | 类别 | 体积 | 说明 |
 | :--- | :---: | :---: | :--- |
 | **AniMelt 桌面便携版 + 源码** | 必选 | `~4.3 MB` | 便携版 exe 仅 `2.78 MB` |
-| **Python 运行环境**（PyTorch CUDA + 依赖） | 必选 | `~4.8 – 5.5 GB` | 主要为 PyTorch CUDA 运行库；CPU 版约 `1.2 GB` |
-| **BiRefNet** (`BiRefNet_HR-matting`) | 核心 | `424 MB` | 高分辨率角色抠图与发丝分割 |
-| **Depth Anything V2** (`Small`) | 核心 | `95 MB` | 人物法线重打光与深度自动遮挡 |
-| **Segment Anything** (`sam-vit-base`) | 可选 | `358 MB` | 仅在使用「SAM 点选前景遮挡」时下载 |
-| **IC-Light** (`fbc` + SD1.5 底模) | 可选 | `3.67 GB` | 仅在使用「AI 环境光场重打光」时下载（`1.64 GB` + `2.04 GB`） |
-| **Real-ESRGAN** (`x4plus_anime_6B`) | 可选 | `17 MB` | 仅在使用「动漫超分」时加载 |
+| **BiRefNet (ONNX FP16 / PyTorch)** | 核心 | `215 MB` / `424 MB` | 原版高精度角色抠图与发丝分割（FP16 体积减半、画质无损） |
+| **Depth Anything V2 Small (ONNX FP16 / PyTorch)** | 核心 | `49 MB` / `95 MB` | 人物法线重打光与前景深度自动遮挡 |
+| **Segment Anything (`sam-vit-base`)** | 可选 | `358 MB` | 仅在使用 SAM 点选前景遮挡时按需下载 |
+| **IC-Light (`fbc` + SD1.5 FP16)** | 可选 | `~1.9 – 2.4 GB` | 仅在使用 AI 环境光场重打光时按需下载（需安装 `requirements-iclight.txt`） |
+| **Real-ESRGAN (`x4plus_anime_6B`)** | 可选 | `17 MB` | 仅在使用动漫 2×/4× 超分时加载 |
 
-* **总计磁盘评估**：
-  * **标准可用配置**（本体 + CUDA 环境 + 核心抠图与深度模型）：约 **`5.4 GB`**
-  * **全功能配置**（含 SAM + IC-Light + 超分）：约 **`9.5 GB`**（建议预留 `10 – 12 GB` 可用空间）
-* **显存建议**：核心抠图与物理融合 **4 GB+ VRAM** 即可流畅运行（默认开启自动显存释放）；启用 IC-Light 建议 **6 – 8 GB+ VRAM**。
+* **显存建议**：核心抠图与物理融合 **4 GB+ VRAM** 即可流畅运行（默认自动释放显存）；启用可选 IC-Light 建议 **6 – 8 GB+ VRAM**。
 
 ---
 
 ## 快速开始
 
-### 1. 安装 Python 依赖（推荐 Conda）
+### 1. 安装 Python 环境（二选一）
+
+#### 方式 A：轻量完整版（推荐，总计 ~550 MB，免装 PyTorch / CUDA）
+
+```bash
+conda create -n animelt python=3.12 -y
+conda activate animelt
+pip install -r backend/requirements-lite.txt
+```
+
+#### 方式 B：PyTorch CUDA 满血版（支持 2048px 抠图与 SAM / IC-Light 扩展）
 
 ```bash
 conda create -n animelt python=3.12 -y
@@ -77,14 +90,15 @@ conda activate animelt
 
 # 安装与显卡匹配的 PyTorch（示例为 CUDA 12.8，请按需替换）
 pip install -r backend/requirements-pytorch-cu128.txt
-
-# 安装后端与视觉模型依赖
 pip install -r backend/requirements.txt
+
+# 如需启用可选 IC-Light AI 环境光场重打光：
+pip install -r backend/requirements-iclight.txt
 ```
 
 ### 2. 启动桌面便携版
 
-从 [Releases](https://github.com/AAA-Electricsheep/AniMelt/releases) 下载 `AniMelt-v1.0.0-win64.exe` 放到项目根目录直接双击运行（自动发现 `.venv` 或 Conda `animelt` 环境，也可通过环境变量 `ANIMELT_PYTHON` 指定解释器）。
+从 [Releases](https://github.com/AAA-Electricsheep/AniMelt/releases) 下载 `AniMelt-v1.0.0-win64.exe` 放到项目根目录直接双击运行（自动发现 `.venv` 或 Conda `animelt` 环境，也可通过环境变量 `ANIMELT_PYTHON` 指定解释器；首次运行可在「设置 → 模型与存储」中按需管理模型与切换引擎）。
 
 ---
 

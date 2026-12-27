@@ -10,6 +10,7 @@ import type {
   LayerName,
   LocalLoraOption,
   MattingSettings,
+  ModelsStatusResponse,
   PosePresetItem,
   ProjectState,
   PromptStyle,
@@ -67,6 +68,20 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(cfg),
     }),
+
+  getModelsStatus: () => jsonFetch<ModelsStatusResponse>("/api/models/status"),
+
+  downloadModel: (modelId: string) =>
+    jsonFetch<{ result: { id: string; downloaded: boolean; size_mb: number }; status: ModelsStatusResponse }>(
+      `/api/models/${encodeURIComponent(modelId)}/download`,
+      { method: "POST" }
+    ),
+
+  deleteModel: (modelId: string) =>
+    jsonFetch<{ result: { id: string; freed_mb: number; downloaded: boolean }; status: ModelsStatusResponse }>(
+      `/api/models/${encodeURIComponent(modelId)}`,
+      { method: "DELETE" }
+    ),
 
   fetchVlmModels: (api_base: string, api_key: string) =>
     jsonFetch<VlmModelsResponse>("/api/vlm/models", {

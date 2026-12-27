@@ -1,0 +1,19 @@
+# AniMelt 轻量版核心依赖（ONNX FP16 + DirectML 硬件加速，免装 PyTorch/CUDA，总计 ~150 MB）
+# 支持 Windows N卡 / A卡 / 核显 GPU 加速，保留原版 BiRefNet 与 Depth Anything V2 高精度。
+
+# Web & API
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.12
+pydantic>=2.9.0
+httpx>=0.27.0
+websockets>=13.0
+
+# Image & Compositing
+pillow>=10.4.0
+numpy>=1.26.0
+opencv-python-headless>=4.10.0
+
+# Lightweight ONNX Inference (DirectML GPU acceleration on Windows)
+onnxruntime-directml>=1.19.0
+huggingface-hub>=0.26.0
