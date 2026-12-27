@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+*.log
+*.tmp
+
+# Rust / Tauri build cache & portable executables
+src-tauri/target/
+src-tauri/gen/
+*.exe
+
+# Local runtime data, test cutouts, workflows & secrets
+config.local.json
+projects/
+cutouts/
+workflows/
+poses/custom/
+models_cache/
+.env
+.env.local
+
+# Local agent / IDE / OS files
+.agents/
+AGENTS.md
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

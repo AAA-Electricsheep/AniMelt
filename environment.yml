@@ -1,0 +1,10 @@
+name: 2d3d-milet
+channels:
+  - defaults
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - -r backend/requirements.txt
+      # Note: Install PyTorch matching your GPU CUDA version separately, e.g. for RTX 50 series (CUDA 12.8):
+      # pip install -r backend/requirements-pytorch-cu128.txt

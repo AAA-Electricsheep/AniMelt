@@ -1,0 +1,25 @@
+[package]
+name = "animelt-workbench"
+version = "1.0.0"
+description = "次元暗房 · AniMelt — 二次元角色实景融合暗房工作台"
+authors = ["AniMelt"]
+edition = "2021"
+
+[lib]
+name = "milet_2d3d_workbench_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
