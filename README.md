@@ -96,6 +96,33 @@ cd ..
 
 ---
 
-## License
+## 模型与开源项目致谢
 
-[MIT](LICENSE)
+本项目依赖并致谢以下优秀的开源模型、视觉算法与软件框架：
+
+### AI 模型与视觉算法
+
+| 模型 / 算法 | 用途 | 上游项目 / 论文 | 许可证 |
+| :--- | :--- | :--- | :--- |
+| **BiRefNet** (`BiRefNet_HR-matting`) | 高分辨率角色抠图与发丝分割 | [ZhengPeng7/BiRefNet](https://github.com/ZhengPeng7/BiRefNet) | MIT |
+| **Depth Anything V2** (`Small`) | 人物法线重打光与背景深度自动遮挡 | [DepthAnything/Depth-Anything-V2](https://github.com/DepthAnything/Depth-Anything-V2) | Apache-2.0（Small 权重） |
+| **Segment Anything** (`sam-vit-base`) | 实景前景物体点选遮挡分割 | [facebookresearch/segment-anything](https://github.com/facebookresearch/segment-anything) | Apache-2.0 |
+| **IC-Light** (`iclight_sd15_fbc`, 可选) | AI 环境光场重打光 | [lllyasviel/IC-Light](https://github.com/lllyasviel/IC-Light)（基于 SD 1.5 / Realistic Vision V5.1） | Apache-2.0 / 上游权重遵循 CreativeML Open RAIL-M |
+| **Real-ESRGAN** (`x4plus_anime_6B`, 可选) | 二次元角色 2×/4× 超分 | [xinntao/Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) | BSD-3-Clause |
+| **GeoCalib** (可选) | 实景相机焦距与地平线估计 | [cvg/GeoCalib](https://github.com/cvg/GeoCalib) (ECCV 2024) | Apache-2.0 |
+| **Fast Guided Filter / Blur Fusion** | 边缘吸附导向滤波与多尺度前景去色溢 | He & Sun (2015) / Germer et al. (ICIP 2021) | 学术算法实现 |
+
+### 核心开源框架
+
+* **桌面壳与前端**：[Tauri v2](https://github.com/tauri-apps/tauri) (MIT/Apache-2.0)、[React](https://github.com/facebook/react) (MIT)、[Vite](https://github.com/vitejs/vite) (MIT)、[Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) (MIT)、[Zustand](https://github.com/pmndrs/zustand) (MIT)、[Lucide](https://github.com/lucide-icons/lucide) (ISC)
+* **后端与图像计算**：[FastAPI](https://github.com/fastapi/fastapi) (MIT)、[PyTorch](https://github.com/pytorch/pytorch) (BSD-3-Clause)、[Transformers](https://github.com/huggingface/transformers) & [Diffusers](https://github.com/huggingface/diffusers) (Apache-2.0)、[OpenCV](https://github.com/opencv/opencv) (Apache-2.0)、[Pillow](https://github.com/python-pillow/Pillow) (MIT-CMU)
+* **可选外部联动**：[ComfyUI](https://github.com/comfyanonymous/ComfyUI) (GPL-3.0，仅通过本地 HTTP API 可选通信，本仓库不包含其源码或分发包)
+
+---
+
+## 版权声明与开源协议
+
+1. **软件源码许可**：本项目自身源码基于 [MIT License](LICENSE) 开源。
+2. **第三方模型权重**：本仓库**不包含也不再分发**任何第三方 AI 模型权重文件。模型权重均由用户在本地运行阶段按需从官方渠道获取，使用时请严格遵守对应上游模型与开源项目的原始许可证条款（含非商业限制与 RAIL 使用约束等）。
+3. **展示图与素材版权**：本页面展示图中的二次元角色形象及相关衍生作品版权均归原作者与版权方所有，仅用于本软件算法与合成效果的非商业技术演示，**禁止将展示图用于任何商业用途**；如存在版权异议，请提交 Issue 联系处理。
+
