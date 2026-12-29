@@ -1,7 +1,7 @@
 import React from "react";
-import { RotateCcw, Sparkles, Sun } from "lucide-react";
+import { Crosshair, Layers, RotateCcw, Sparkles, Sun } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-import { api } from "../../api";
+import { api, resolveApiUrl } from "../../api";
 import { useWorkbenchStore } from "../../store/useWorkbenchStore";
 import type { FilmPreset, ProjectState } from "../../types";
 import { SectionCard } from "../SectionCard";
@@ -79,18 +79,24 @@ export const StepGradePanel: React.FC<Props> = ({ onPersistPatch }) => {
   const {
     project,
     health,
+    lightDragEnabled,
     setProject,
+    setLightDragEnabled,
     setBusy,
     notify,
+    updateTransform,
     updateFusion,
     updateGlobalEffects,
   } = useWorkbenchStore(
     useShallow((s) => ({
       project: s.project,
       health: s.health,
+      lightDragEnabled: s.lightDragEnabled,
       setProject: s.setProject,
+      setLightDragEnabled: s.setLightDragEnabled,
       setBusy: s.setBusy,
       notify: s.notify,
+      updateTransform: s.updateTransform,
       updateFusion: s.updateFusion,
       updateGlobalEffects: s.updateGlobalEffects,
     }))
@@ -108,6 +114,10 @@ export const StepGradePanel: React.FC<Props> = ({ onPersistPatch }) => {
   const lightZ = fusion.light_z ?? 0.25;
   const lightHardness = fusion.light_hardness ?? 0.35;
   const lightWarmth = fusion.light_warmth ?? 0;
+  const selfShadow = fusion.self_shadow ?? 0.42;
+  const useDsineNormal = fusion.use_dsine_normal ?? true;
+  const yaw = project.transform.yaw ?? 0;
+  const pitch = project.transform.pitch ?? 0;
   const filmPreset: FilmPreset = fusion.film_preset ?? "none";
   const filmStrength = fusion.film_strength ?? 0.8;
   const bloomStrength = fusion.bloom_strength ?? 0;
@@ -178,14 +188,36 @@ export const StepGradePanel: React.FC<Props> = ({ onPersistPatch }) => {
         defaultOpen={true}
         action={
           lightMode === "directional" || fusion.shadow_mode !== "none" ? (
-            <button
-              type="button"
-              onClick={handleAutoLight}
-              className="px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] text-amber-300 text-[10.5px] flex items-center gap-1 transition"
-            >
-              <Sun className="w-3 h-3" />
-              <span>估测</span>
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !lightDragEnabled;
+                  setLightDragEnabled(next);
+                  notify(
+                    "info",
+                    next ? "已开启画布移动光源：现在可点击或拖拽画布调整光源位置" : "已锁定光源位置，点击画布不再误移光源"
+                  );
+                }}
+                title={lightDragEnabled ? "点击结束并锁定光源位置" : "点击后可在画布上拖拽调整光源位置"}
+                className={`px-2 py-0.5 rounded text-[10.5px] flex items-center gap-1 transition border ${
+                  lightDragEnabled
+                    ? "bg-amber-500/20 border-amber-400/40 text-amber-300 font-medium"
+                    : "bg-white/[0.05] hover:bg-white/[0.11] border-white/[0.08] text-zinc-300"
+                }`}
+              >
+                <Crosshair className="w-3 h-3" />
+                <span>{lightDragEnabled ? "移动光源中" : "移动光源"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleAutoLight}
+                className="px-2 py-0.5 rounded bg-white/[0.06] hover:bg-white/[0.12] text-amber-300 text-[10.5px] flex items-center gap-1 transition"
+              >
+                <Sun className="w-3 h-3" />
+                <span>估测</span>
+              </button>
+            </div>
           ) : undefined
         }
       >
@@ -277,6 +309,81 @@ export const StepGradePanel: React.FC<Props> = ({ onPersistPatch }) => {
               hint="默认自动采样实景亮区，可微调暖阳金光或冷调月光"
               onChange={(v) => patchFusion({ light_warmth: v })}
             />
+
+            <SliderField
+              label="自阴影强度"
+              value={selfShadow}
+              min={0}
+              max={1}
+              step={0.02}
+              defaultValue={0.42}
+              displayValue={`${Math.round(selfShadow * 100)}%`}
+              hint="2D 深度自遮挡阴影：打出刘海、衣领与肢体投影（轻量/满血全支持）"
+              onChange={(v) => patchFusion({ self_shadow: v })}
+            />
+
+            <div className={isLiteMode ? "opacity-60" : ""}>
+              <ToggleSwitch
+                checked={!isLiteMode && useDsineNormal}
+                onChange={(checked) => {
+                  if (isLiteMode) {
+                    notify("info", "DSINE 高精度法线需在设置中切换 PyTorch 完整版");
+                    return;
+                  }
+                  patchFusion({ use_dsine_normal: checked });
+                }}
+                label={isLiteMode ? "DSINE 高精度法线（需满血版）" : "DSINE 高精度表面法线"}
+              />
+            </div>
+
+            {/* 2.5D Plan A Micro-Rotation (synchronized RGB / Alpha / Depth / Normal) */}
+            <div className="pt-2 border-t border-white/[0.06] space-y-2.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-zinc-300 font-medium">2.5D 视角微旋</span>
+                {(Math.abs(yaw) >= 0.1 || Math.abs(pitch) >= 0.1) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateTransform({ yaw: 0, pitch: 0 });
+                      const cur = useWorkbenchStore.getState().project?.transform;
+                      if (cur) onPersistPatch({ transform: cur });
+                    }}
+                    className="text-[10px] text-zinc-400 hover:text-zinc-100 transition"
+                  >
+                    归零
+                  </button>
+                )}
+              </div>
+              <SliderField
+                label="水平微旋 Yaw"
+                value={yaw}
+                min={-12}
+                max={12}
+                step={0.5}
+                defaultValue={0}
+                displayValue={`${yaw > 0 ? "+" : ""}${yaw.toFixed(1)}°`}
+                hint="消除 2D 贴纸平片感，同步旋转法线方向（双击复位）"
+                onChange={(v) => {
+                  updateTransform({ yaw: v });
+                  const cur = useWorkbenchStore.getState().project?.transform;
+                  if (cur) onPersistPatch({ transform: cur });
+                }}
+              />
+              <SliderField
+                label="俯仰微旋 Pitch"
+                value={pitch}
+                min={-10}
+                max={10}
+                step={0.5}
+                defaultValue={0}
+                displayValue={`${pitch > 0 ? "+" : ""}${pitch.toFixed(1)}°`}
+                onChange={(v) => {
+                  updateTransform({ pitch: v });
+                  const cur = useWorkbenchStore.getState().project?.transform;
+                  if (cur) onPersistPatch({ transform: cur });
+                }}
+              />
+            </div>
 
             {/* Merged IC-Light Ambient Base (cooperates with directional sunlight without double-darkening) */}
             <div className={`pt-2 border-t border-white/[0.06] space-y-2 ${isLiteMode ? "opacity-60" : ""}`}>
@@ -552,6 +659,42 @@ export const StepGradePanel: React.FC<Props> = ({ onPersistPatch }) => {
         >
           <RotateCcw className="w-3 h-3" />
           <span>恢复默认参数</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={!project.bg_filename && !project.has_cutout}
+          title={
+            !project.bg_filename && !project.has_cutout
+              ? "还差：先导入底图、角色或 .psd 文件"
+              : "一键导出分层 .psd（底图 + 阴影正片叠底 + 融合角色透明层）"
+          }
+          onClick={async () => {
+            try {
+              setBusy("正在导出分层 .psd 回 Photoshop...");
+              const res = await api.exportPsd(project.id, {
+                mode: project.bg_filename ? "aligned" : "cutout_only",
+                include_bg: true,
+                include_shadow: true,
+                include_fused_char: true,
+              });
+              useWorkbenchStore.getState().setLastExport(project.id, {
+                filename: res.filename,
+                url: resolveApiUrl(res.url),
+                path: res.path,
+              });
+              await api.revealExport(project.id, res.filename);
+              notify("success", `分层 PSD 已导出（${res.layer_count} 层）：${res.filename}`);
+            } catch (err) {
+              notify("error", `PSD 导出失败: ${(err as Error).message}`);
+            } finally {
+              setBusy(null);
+            }
+          }}
+          className="w-full h-8 rounded-md bg-zinc-100 hover:bg-white disabled:opacity-30 disabled:cursor-not-allowed text-zinc-950 font-medium flex items-center justify-center gap-1.5 text-[11.5px] transition"
+        >
+          <Layers className="w-3.5 h-3.5" />
+          <span>导出分层 .psd 回 PS</span>
         </button>
       </SectionCard>
     </>

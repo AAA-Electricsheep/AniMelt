@@ -11,6 +11,8 @@ export interface CharacterTransform {
   scale: number;
   rotation: number;
   flip_x: boolean;
+  yaw?: number;
+  pitch?: number;
 }
 
 export interface MattingSettings {
@@ -48,6 +50,8 @@ export interface FusionSettings {
   light_strength: number;
   light_hardness?: number;
   light_warmth?: number;
+  self_shadow?: number;
+  use_dsine_normal?: boolean;
   chroma_protect: number;
   light_wrap: number;
   shadow_mode: "none" | "ground" | "wall";
@@ -370,6 +374,7 @@ export type ToolMode =
   | "move"
   | "bbox"
   | "magic_wand"
+  | "matting_erase"
   | "matting_restore"
   | "sam_occlude"
   | "brush_erase"

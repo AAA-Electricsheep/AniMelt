@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { AtomicToolId, ViewMode } from "../tools/types";
 import type {
   AtmosphereEffects,
   BBox,
@@ -10,8 +11,9 @@ import type {
   MattingSettings,
   PoseGuideState,
   ProjectState,
+  PsdInspectResponse,
   ToolMode,
-} from "../types";
+} from "../types_ext";
 
 export interface LastExportInfo {
   filename: string;
@@ -52,12 +54,55 @@ export type SourceMode = "upload" | "ai";
 
 export const STEP_TOOLS: Record<WorkflowStep, ToolMode[]> = {
   source: ["bbox"],
-  cutout: ["move", "magic_wand", "matting_restore", "sam_occlude", "brush_erase", "brush_restore"],
+  cutout: ["move", "magic_wand", "matting_erase", "matting_restore", "sam_occlude", "brush_erase", "brush_restore"],
   grade: [],
   export: [],
 };
 
+const RECENT_TOOLS_KEY = "animelt.recent_tools";
+const MAX_RECENT_TOOLS = 6;
+const VALID_ATOMIC_TOOLS = new Set<string>([
+  "matting",
+  "upscale",
+  "normal_relight",
+  "contact_shadow",
+  "depth",
+  "sam",
+  "film_grade",
+]);
+
+function loadRecentTools(): AtomicToolId[] {
+  try {
+    const raw = window.localStorage.getItem(RECENT_TOOLS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? (parsed.filter((id) => typeof id === "string" && VALID_ATOMIC_TOOLS.has(id)) as AtomicToolId[]).slice(
+          0,
+          MAX_RECENT_TOOLS
+        )
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentTools(ids: AtomicToolId[]): void {
+  try {
+    window.localStorage.setItem(RECENT_TOOLS_KEY, JSON.stringify(ids.slice(0, MAX_RECENT_TOOLS)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 interface WorkbenchStore {
+  viewMode: ViewMode;
+  activeToolId: AtomicToolId | null;
+  recentToolIds: AtomicToolId[];
+  pendingPasteFile: File | null;
+  scratchProject: ProjectState | null;
+  lastWorkbenchProjectId: string | null;
+
   health: HealthInfo | null;
   projects: ProjectState[];
   project: ProjectState | null;
@@ -69,12 +114,24 @@ interface WorkbenchStore {
   showBBox: boolean;
   valueCheckMode: boolean;
   compareRawMode: boolean;
+  transformLocked: boolean;
+  transformDirtyForFusion: boolean;
+  lightDragEnabled: boolean;
   bboxPresetId: string;
   samMode: "sam" | "quick";
   occlusionReloadTick: number;
   busyText: string | null;
   toast: { type: "info" | "error" | "success"; text: string } | null;
   lastExportByProject: Record<string, LastExportInfo>;
+  pendingPsd: PsdInspectResponse | null;
+
+  setViewMode: (m: ViewMode) => void;
+  openHub: () => void;
+  openTool: (id: AtomicToolId) => void;
+  openWorkbench: () => void;
+  setPendingPasteFile: (file: File | null) => void;
+  setScratchProject: (p: ProjectState | null) => void;
+  setLastWorkbenchProjectId: (id: string | null) => void;
 
   setHealth: (h: HealthInfo) => void;
   setProjects: (list: ProjectState[]) => void;
@@ -87,12 +144,16 @@ interface WorkbenchStore {
   setShowBBox: (v: boolean) => void;
   setValueCheckMode: (v: boolean) => void;
   setCompareRawMode: (v: boolean) => void;
+  setTransformLocked: (v: boolean) => void;
+  setTransformDirtyForFusion: (v: boolean) => void;
+  setLightDragEnabled: (v: boolean) => void;
   setBBoxPresetId: (id: string) => void;
   setSamMode: (m: "sam" | "quick") => void;
   bumpOcclusionReload: () => void;
   setBusy: (text: string | null) => void;
   notify: (type: "info" | "error" | "success", text: string) => void;
   setLastExport: (projectId: string, info: LastExportInfo | null) => void;
+  setPendingPsd: (info: PsdInspectResponse | null) => void;
 
   // Local optimistic state updates (synced to backend via debounce)
   updateTransform: (patch: Partial<CharacterTransform>) => void;
@@ -106,6 +167,13 @@ interface WorkbenchStore {
 }
 
 export const useWorkbenchStore = create<WorkbenchStore>((set) => ({
+  viewMode: "hub",
+  activeToolId: null,
+  recentToolIds: typeof window !== "undefined" ? loadRecentTools() : [],
+  pendingPasteFile: null,
+  scratchProject: null,
+  lastWorkbenchProjectId: null,
+
   health: null,
   projects: [],
   project: null,
@@ -126,12 +194,33 @@ export const useWorkbenchStore = create<WorkbenchStore>((set) => ({
   showBBox: false,
   valueCheckMode: false,
   compareRawMode: false,
+  transformLocked: false,
+  transformDirtyForFusion: false,
+  lightDragEnabled: false,
   bboxPresetId: "832x1216",
   samMode: "sam",
   occlusionReloadTick: 0,
   busyText: null,
   toast: null,
   lastExportByProject: {},
+  pendingPsd: null,
+
+  setViewMode: (viewMode) => set({ viewMode }),
+  openHub: () => set({ viewMode: "hub", showMaskOverlay: false, showBBox: false }),
+  openTool: (id) =>
+    set((s) => {
+      const nextRecent = [id, ...s.recentToolIds.filter((x) => x !== id)].slice(0, MAX_RECENT_TOOLS);
+      saveRecentTools(nextRecent);
+      return {
+        viewMode: "tool",
+        activeToolId: id,
+        recentToolIds: nextRecent,
+      };
+    }),
+  openWorkbench: () => set({ viewMode: "workbench", activeToolId: null }),
+  setPendingPasteFile: (pendingPasteFile) => set({ pendingPasteFile }),
+  setScratchProject: (scratchProject) => set({ scratchProject }),
+  setLastWorkbenchProjectId: (lastWorkbenchProjectId) => set({ lastWorkbenchProjectId }),
 
   setHealth: (health) => set({ health }),
   setProjects: (projects) => set({ projects }),
@@ -140,10 +229,6 @@ export const useWorkbenchStore = create<WorkbenchStore>((set) => ({
       const isSwitchingProject = project !== null && s.project?.id !== project.id;
       const bgCleared = project !== null && !project.bg_filename;
       const charCleared = project !== null && !project.has_cutout;
-      const needsStepReset =
-        bgCleared ||
-        (charCleared && s.step !== "source") ||
-        (isSwitchingProject && (!project.bg_filename || !project.has_cutout));
       const nextExports =
         bgCleared && project && s.lastExportByProject[project.id]
           ? (() => {
@@ -159,13 +244,8 @@ export const useWorkbenchStore = create<WorkbenchStore>((set) => ({
           ? {
               compareRawMode: false,
               showMaskOverlay: false,
+              transformDirtyForFusion: false,
               ...(isSwitchingProject || bgCleared ? { valueCheckMode: false } : {}),
-            }
-          : {}),
-        ...(needsStepReset
-          ? {
-              step: "source" as WorkflowStep,
-              tool: s.sourceMode === "ai" ? ("bbox" as ToolMode) : ("move" as ToolMode),
             }
           : {}),
         brush: project
@@ -191,6 +271,8 @@ export const useWorkbenchStore = create<WorkbenchStore>((set) => ({
       return {
         step,
         tool: nextTool,
+        lightDragEnabled: step === "grade" ? s.lightDragEnabled : false,
+        transformDirtyForFusion: step === "grade" ? false : s.transformDirtyForFusion,
         showMaskOverlay: step === "cutout" ? s.showMaskOverlay : false,
       };
     }),
@@ -205,6 +287,13 @@ export const useWorkbenchStore = create<WorkbenchStore>((set) => ({
   setShowBBox: (showBBox) => set({ showBBox }),
   setValueCheckMode: (valueCheckMode) => set({ valueCheckMode }),
   setCompareRawMode: (compareRawMode) => set({ compareRawMode }),
+  setTransformLocked: (transformLocked) =>
+    set((s) => ({
+      transformLocked,
+      transformDirtyForFusion: transformLocked ? false : s.transformDirtyForFusion,
+    })),
+  setTransformDirtyForFusion: (transformDirtyForFusion) => set({ transformDirtyForFusion }),
+  setLightDragEnabled: (lightDragEnabled) => set({ lightDragEnabled }),
   setBBoxPresetId: (bboxPresetId) => set({ bboxPresetId }),
   setSamMode: (samMode) => set({ samMode }),
   bumpOcclusionReload: () =>
@@ -223,18 +312,25 @@ export const useWorkbenchStore = create<WorkbenchStore>((set) => ({
       else delete next[projectId];
       return { lastExportByProject: next };
     }),
+  setPendingPsd: (pendingPsd) => set({ pendingPsd }),
 
   updateTransform: (patch) =>
-    set((s) =>
-      s.project
-        ? {
-            project: {
-              ...s.project,
-              transform: { ...s.project.transform, ...patch },
-            },
-          }
-        : s
-    ),
+    set((s) => {
+      if (!s.project) return s;
+      const moved2D =
+        patch.cx !== undefined ||
+        patch.cy !== undefined ||
+        patch.scale !== undefined ||
+        patch.rotation !== undefined ||
+        patch.flip_x !== undefined;
+      return {
+        project: {
+          ...s.project,
+          transform: { ...s.project.transform, ...patch },
+        },
+        ...(moved2D && !s.transformLocked ? { transformDirtyForFusion: true } : {}),
+      };
+    }),
 
   updateBBox: (bbox) =>
     set((s) => (s.project ? { project: { ...s.project, bbox } } : s)),

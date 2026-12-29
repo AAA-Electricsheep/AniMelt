@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useRef, useState } from "react";
-import { ImagePlus, Sparkles, Trash2, Upload, UserRound, X } from "lucide-react";
+import { ImagePlus, Layers, Sparkles, Trash2, Upload, UserRound, X } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../../api";
 import { useWorkbenchStore } from "../../store/useWorkbenchStore";
@@ -20,7 +20,7 @@ interface Props {
 }
 
 export const StepSourcePanel: React.FC<Props> = ({ onPersistPatch, onOpenSettings }) => {
-  const { project, sourceMode, setProject, setStep, setSourceMode, setBusy, notify } =
+  const { project, sourceMode, setProject, setStep, setSourceMode, setBusy, setPendingPsd, notify } =
     useWorkbenchStore(
       useShallow((s) => ({
         project: s.project,
@@ -29,14 +29,14 @@ export const StepSourcePanel: React.FC<Props> = ({ onPersistPatch, onOpenSetting
         setStep: s.setStep,
         setSourceMode: s.setSourceMode,
         setBusy: s.setBusy,
+        setPendingPsd: s.setPendingPsd,
         notify: s.notify,
       }))
     );
 
   const bgInputRef = useRef<HTMLInputElement>(null);
   const charInputRef = useRef<HTMLInputElement>(null);
-  const [bgDragOver, setBgDragOver] = useState(false);
-  const [charDragOver, setCharDragOver] = useState(false);
+  const psdInputRef = useRef<HTMLInputElement>(null);
   const [confirmClearBg, setConfirmClearBg] = useState(false);
   const [confirmClearChar, setConfirmClearChar] = useState(false);
 
@@ -72,9 +72,21 @@ export const StepSourcePanel: React.FC<Props> = ({ onPersistPatch, onOpenSetting
     }
   };
 
+  const handlePsdFile = async (file: File) => {
+    try {
+      setBusy("正在解析 PSD 图层...");
+      const info = await api.inspectPsd(project.id, file);
+      setPendingPsd(info);
+    } catch (err) {
+      notify("error", `解析 PSD 失败: ${(err as Error).message}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const uploadCharFile = async (file: File) => {
-    if (!project.bg_filename) {
-      notify("info", "请先导入实景底图");
+    if (file.name.toLowerCase().endsWith(".psd")) {
+      await handlePsdFile(file);
       return;
     }
     try {
@@ -129,7 +141,7 @@ export const StepSourcePanel: React.FC<Props> = ({ onPersistPatch, onOpenSetting
       <input
         ref={charInputRef}
         type="file"
-        accept="image/*"
+        accept="image/*,.psd"
         className="hidden"
         onChange={(e) => {
           const f = e.target.files?.[0];
@@ -137,6 +149,32 @@ export const StepSourcePanel: React.FC<Props> = ({ onPersistPatch, onOpenSetting
           e.target.value = "";
         }}
       />
+      <input
+        ref={psdInputRef}
+        type="file"
+        accept=".psd"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handlePsdFile(f);
+          e.target.value = "";
+        }}
+      />
+
+      <SectionCard
+        title="Photoshop 分层工程 (.psd)"
+        badge="原位对齐"
+      >
+        <button
+          type="button"
+          onClick={() => psdInputRef.current?.click()}
+          className="w-full py-3.5 px-3 rounded-lg border border-dashed transition flex flex-col items-center justify-center gap-1 bg-black/25 hover:bg-white/[0.04] border-white/[0.14] text-zinc-200"
+        >
+          <Layers className="w-4 h-4 text-zinc-300" />
+          <span className="text-xs font-medium">选择并导入 .psd 文件</span>
+          <span className="text-[10px] text-zinc-500">选取角色层与底图，导出时自动对齐坐标</span>
+        </button>
+      </SectionCard>
 
       <SectionCard
         title="实景底图"
@@ -177,26 +215,11 @@ export const StepSourcePanel: React.FC<Props> = ({ onPersistPatch, onOpenSetting
         <button
           type="button"
           onClick={() => bgInputRef.current?.click()}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setBgDragOver(true);
-          }}
-          onDragLeave={() => setBgDragOver(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setBgDragOver(false);
-            const f = e.dataTransfer.files?.[0];
-            if (f && f.type.startsWith("image/")) uploadBgFile(f);
-          }}
-          className={`w-full py-5 px-3 rounded-lg border border-dashed transition flex flex-col items-center justify-center gap-1.5 ${
-            bgDragOver
-              ? "bg-white/[0.08] border-zinc-300 text-white"
-              : "bg-black/25 hover:bg-white/[0.04] border-white/[0.12] text-zinc-300"
-          }`}
+          className="w-full py-5 px-3 rounded-lg border border-dashed transition flex flex-col items-center justify-center gap-1.5 bg-black/25 hover:bg-white/[0.04] border-white/[0.12] text-zinc-300"
         >
           <ImagePlus className="w-4 h-4 text-zinc-400" />
           <span className="text-xs font-medium">
-            {project.bg_filename ? "更换实景底图" : "导入或拖入实景照片"}
+            {project.bg_filename ? "更换实景底图" : "选择实景照片"}
           </span>
         </button>
       </SectionCard>
@@ -262,34 +285,15 @@ export const StepSourcePanel: React.FC<Props> = ({ onPersistPatch, onOpenSetting
             <button
               type="button"
               onClick={() => charInputRef.current?.click()}
-              disabled={!project.bg_filename}
-              onDragOver={(e) => {
-                if (!project.bg_filename) return;
-                e.preventDefault();
-                setCharDragOver(true);
-              }}
-              onDragLeave={() => setCharDragOver(false)}
-              onDrop={(e) => {
-                e.preventDefault();
-                setCharDragOver(false);
-                const f = e.dataTransfer.files?.[0];
-                if (f && f.type.startsWith("image/")) uploadCharFile(f);
-              }}
-              className={`w-full h-9 px-3 rounded-md font-medium flex items-center justify-center gap-1.5 transition disabled:opacity-30 disabled:cursor-not-allowed ${
-                charDragOver
-                  ? "bg-white text-zinc-950"
-                  : "bg-zinc-100 hover:bg-white text-zinc-950"
-              }`}
+              className="w-full h-9 px-3 rounded-md font-medium flex items-center justify-center gap-1.5 transition bg-zinc-100 hover:bg-white text-zinc-950"
             >
               <Upload className="w-3.5 h-3.5" />
-              <span>{hasChar ? "更换角色图片" : "上传角色图片"}</span>
+              <span>{hasChar ? "更换角色图片" : "上传角色图片（免底图可抠图）"}</span>
             </button>
 
-            {!project.bg_filename && (
-              <p className="text-[10.5px] text-zinc-500 text-center">
-                还差：先在上方导入实景底图
-              </p>
-            )}
+            <p className="text-[10px] text-zinc-500 text-center">
+              支持 PNG / JPG / PSD，或任意处按 Ctrl+V 直接粘贴
+            </p>
           </div>
         ) : (
           <Suspense fallback={null}>

@@ -20,3 +20,12 @@ kornia>=0.7.3
 safetensors>=0.4.5
 huggingface-hub>=0.26.0
 accelerate>=1.0.0
+
+# Photoshop PSD Interop (Read/Write Layered .psd)
+psd-tools>=1.9.34
+pytoshop>=1.2.1
+packbits>=0.6
+six>=1.16.0
+omegaconf>=2.3.0
+geffnet>=1.0.2
+addict>=2.4.0

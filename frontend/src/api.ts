@@ -14,6 +14,9 @@ import type {
   PosePresetItem,
   ProjectState,
   PromptStyle,
+  PsdExportPayload,
+  PsdImportPayload,
+  PsdInspectResponse,
   SamPoint,
   VlmModelsResponse,
   WorkflowTemplateItem,
@@ -96,6 +99,11 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ api_base, api_key }),
     }),
+
+  getScratchProject: () => jsonFetch<ProjectState>("/api/toolbox/scratch"),
+
+  resetScratchProject: () =>
+    jsonFetch<ProjectState>("/api/toolbox/scratch/reset", { method: "POST" }),
 
   listProjects: () => jsonFetch<ProjectState[]>("/api/projects"),
 
@@ -414,6 +422,35 @@ export const api = {
         body: JSON.stringify(req),
       }
     ),
+
+  inspectPsd: (id: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return jsonFetch<PsdInspectResponse>(`/api/projects/${id}/psd/inspect`, {
+      method: "POST",
+      body: fd,
+    });
+  },
+
+  importPsd: (id: string, payload: PsdImportPayload) =>
+    jsonFetch<ProjectState>(`/api/projects/${id}/psd/import`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  exportPsd: (id: string, req: PsdExportPayload) =>
+    jsonFetch<{
+      ok: boolean;
+      filename: string;
+      path: string;
+      url: string;
+      layer_count: number;
+    }>(`/api/projects/${id}/export/psd`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(req),
+    }),
 
   revealExport: (id: string, filename?: string) =>
     jsonFetch<{ ok: boolean; path: string }>(`/api/projects/${id}/exports/reveal`, {

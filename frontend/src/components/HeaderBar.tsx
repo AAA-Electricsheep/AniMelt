@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  ArrowLeft,
   Check,
   ChevronDown,
   Contrast,
@@ -21,6 +22,7 @@ interface Props {
   onOpenCreateProject: () => void;
   onOpenSettings: () => void;
   onOpenExport: () => void;
+  onBackToHub?: () => void;
 }
 
 export const HeaderBar: React.FC<Props> = ({
@@ -28,6 +30,7 @@ export const HeaderBar: React.FC<Props> = ({
   onOpenCreateProject,
   onOpenSettings,
   onOpenExport,
+  onBackToHub,
 }) => {
   const {
     health,
@@ -97,6 +100,10 @@ export const HeaderBar: React.FC<Props> = ({
       await actionsRef.current?.flushDirtyLayers();
       const fresh = await api.getProject(id);
       setProject(fresh);
+      if (!fresh.bg_filename) {
+        setStep("source");
+        notify("info", `工程「${fresh.name}」尚未导入背景图，请先导入实景底图或 .psd`);
+      }
     } catch (err) {
       notify("error", `切换工程失败: ${(err as Error).message}`);
     }
@@ -138,9 +145,23 @@ export const HeaderBar: React.FC<Props> = ({
 
   return (
     <header className="h-11 bg-[#141416] border-b border-white/[0.07] px-3.5 flex items-center justify-between gap-4 shrink-0 select-none">
-      {/* Left: Brand mark + Custom Project Dropdown */}
+      {/* Left: Back to Hub + Brand mark + Custom Project Dropdown */}
       <div className="flex items-center gap-2.5 min-w-0">
-        <div className="flex items-center gap-1.5 shrink-0" title="AniMelt v1.0.1">
+        {onBackToHub && (
+          <>
+            <button
+              type="button"
+              onClick={onBackToHub}
+              className="h-7 px-2 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] inline-flex items-center gap-1 text-[11.5px] transition shrink-0"
+              title="返回工具箱大厅"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">大厅</span>
+            </button>
+            <span className="text-zinc-700">|</span>
+          </>
+        )}
+        <div className="flex items-center gap-1.5 shrink-0" title="AniMelt v1.5.0">
           <img
             src="/app-icon.png"
             alt="AniMelt"
@@ -149,7 +170,7 @@ export const HeaderBar: React.FC<Props> = ({
           <span className="text-[11.5px] font-semibold tracking-wider text-zinc-200">
             AniMelt
           </span>
-          <span className="text-[9.5px] font-mono text-zinc-500">v1.0</span>
+          <span className="text-[9.5px] font-mono text-zinc-500">v1.5</span>
         </div>
         <span className="text-zinc-700">/</span>
 
@@ -323,8 +344,8 @@ export const HeaderBar: React.FC<Props> = ({
         <button
           type="button"
           onClick={onOpenExport}
-          disabled={!hasBg}
-          title={!hasBg ? "还差：先导入实景底图" : "合成并导出高分辨率成品"}
+          disabled={!hasBg && !hasCutout}
+          title={!hasBg && !hasCutout ? "还差：先导入底图或角色图片" : "导出成品图像或分层 .psd"}
           className="h-7 px-3 rounded-md bg-zinc-100 hover:bg-white disabled:opacity-30 disabled:cursor-not-allowed text-zinc-950 font-medium flex items-center gap-1.5 text-[11.5px] transition"
         >
           <Download className="w-3.5 h-3.5" />

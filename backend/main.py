@@ -24,8 +24,15 @@ from backend.core.auto_fusion import (
     estimate_auto_light,
     iclight_engine,
 )
+from backend.core.geometry_25d import da3_engine, dsine_engine
 from backend.core.color_ops import recommend_gen_size, sample_ambient_around_bbox
-from backend.core.compositor import compose_export, render_fusion_preview_jpeg
+from backend.core.compositor import compose_export, compose_layers, render_fusion_preview_jpeg
+from backend.core.psd_io import (
+    PsdLayerSpec,
+    export_layered_psd,
+    extract_psd_import,
+    inspect_psd,
+)
 from backend.core.matting import (
     apply_erode_and_postprocess,
     has_meaningful_alpha,
@@ -42,7 +49,7 @@ from backend.core.model_manager import (
     resolve_effective_backend,
     setup_backend_mode,
 )
-from backend.core.project_store import ProjectStore
+from backend.core.project_store import SCRATCH_PROJECT_ID, ProjectStore
 from backend.core.sam_occlusion import sam_engine
 from backend.core.upscaler import anime_upscaler
 from backend.models import (
@@ -58,6 +65,8 @@ from backend.models import (
     MattingSettings,
     ProjectPatch,
     ProjectState,
+    PsdExportRequest,
+    PsdImportRequest,
     SamPredictRequest,
     UpscaleRequest,
     VLMAnalyzeRequest,
@@ -85,7 +94,7 @@ from backend.services.workflow_engine import (
     save_custom_workflow,
 )
 
-app = FastAPI(title="AniMelt", version="1.0.1")
+app = FastAPI(title="AniMelt", version="1.5.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -170,6 +179,8 @@ def update_config(cfg: AppConfig):
     # If inference backend changed, unload cached sessions so next run uses the newly chosen backend
     matting_engine.unload()
     depth_engine.unload()
+    da3_engine.unload()
+    dsine_engine.unload()
     return saved
 
 
@@ -349,9 +360,22 @@ async def fetch_vlm_models(payload: dict):
     }
 
 
+@app.get("/api/toolbox/scratch", response_model=ProjectState)
+def get_toolbox_scratch():
+    """Ensure and return the hidden scratch workspace used by standalone atomic tools."""
+    return store.ensure_scratch_project()
+
+
+@app.post("/api/toolbox/scratch/reset", response_model=ProjectState)
+def reset_toolbox_scratch():
+    """Reset the hidden scratch workspace so direct single-tool launches start clean."""
+    _clear_matting_undo(SCRATCH_PROJECT_ID)
+    return store.reset_scratch_project()
+
+
 @app.get("/api/projects", response_model=list[ProjectState])
 def list_projects():
-    return store.list_projects()
+    return store.list_projects(include_scratch=False)
 
 
 @app.post("/api/projects", response_model=ProjectState)
@@ -387,6 +411,8 @@ def patch_project(project_id: str, patch: ProjectPatch):
 
 @app.delete("/api/projects/{project_id}")
 def delete_project(project_id: str):
+    if project_id == SCRATCH_PROJECT_ID:
+        raise HTTPException(status_code=400, detail="Cannot delete internal toolbox scratch project")
     store.delete(project_id)
     return {"ok": True}
 
@@ -1685,6 +1711,8 @@ async def fusion_ai_relight(project_id: str):
 @app.post("/api/projects/{project_id}/fusion/unload")
 def fusion_unload(project_id: str):
     depth_engine.unload()
+    da3_engine.unload()
+    dsine_engine.unload()
     iclight_engine.unload()
     return {"ok": True}
 
@@ -1703,6 +1731,300 @@ def export_project(project_id: str, req: ExportRequest):
         "filename": out_path.name,
         "path": str(out_path.resolve()),
         "url": f"/api/projects/{project_id}/files/{rel}",
+    }
+
+
+@app.post("/api/projects/{project_id}/psd/inspect")
+async def psd_inspect(project_id: str, file: UploadFile = File(...)):
+    """Upload a .psd file temporarily and return its canvas size and layer list with thumbnails."""
+    try:
+        store.get(project_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    if not (file.filename or "").lower().endswith(".psd"):
+        raise HTTPException(status_code=400, detail="请上传 .psd 格式文件")
+
+    raw = await file.read()
+    pdir = store.project_dir(project_id)
+    tmp_dir = pdir / "tmp_psd"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    # Clean old staged PSDs in this project to avoid disk growth
+    for old in tmp_dir.glob("*.psd"):
+        try:
+            old.unlink()
+        except Exception:
+            pass
+    token = uuid.uuid4().hex[:12]
+    staged_path = tmp_dir / f"{token}.psd"
+    staged_path.write_bytes(raw)
+
+    try:
+        info = await run_in_threadpool(inspect_psd, staged_path)
+    except Exception as exc:
+        staged_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=f"解析 PSD 失败: {exc}") from exc
+
+    return {
+        "psd_token": token,
+        "filename": file.filename or "import.psd",
+        **info,
+    }
+
+
+@app.post("/api/projects/{project_id}/psd/import", response_model=ProjectState)
+async def psd_import(project_id: str, req: PsdImportRequest):
+    """Import selected character layer and/or background from a previously inspected .psd."""
+    try:
+        state = store.get(project_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    pdir = store.project_dir(project_id)
+    staged_path = pdir / "tmp_psd" / f"{req.psd_token}.psd"
+    if not staged_path.is_file():
+        raise HTTPException(status_code=404, detail="PSD 临时文件已过期，请重新导入")
+
+    if req.char_layer_index is None and req.bg_mode == "none":
+        raise HTTPException(status_code=400, detail="请至少选择一个角色图层或底图")
+
+    try:
+        extracted = await run_in_threadpool(
+            extract_psd_import,
+            staged_path,
+            req.char_layer_index,
+            req.bg_mode,
+            req.bg_layer_index,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"提取 PSD 图层失败: {exc}") from exc
+    finally:
+        try:
+            staged_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    assets = pdir / "assets"
+    assets.mkdir(parents=True, exist_ok=True)
+
+    # 1. Import background (if requested and available)
+    bg_img = extracted.get("bg_img")
+    if bg_img is not None:
+        bw, bh = bg_img.size
+        bg_path = assets / "bg_original.png"
+        bg_img.save(bg_path, format="PNG")
+        # Generate preview jpeg matching upload_background convention
+        preview_im = bg_img.copy()
+        max_prev = 1800
+        if max(bw, bh) > max_prev:
+            ratio = max_prev / float(max(bw, bh))
+            preview_im = preview_im.resize(
+                (max(1, int(round(bw * ratio))), max(1, int(round(bh * ratio)))),
+                Image.Resampling.LANCZOS,
+            )
+        preview_path = assets / "bg_preview.jpg"
+        preview_im.save(preview_path, format="JPEG", quality=92, subsampling=0)
+        # Clear scene-bound stale caches
+        for stale in ("bg_depth.png", "ai_relit_crop.jpg", "ai_relit_meta.json"):
+            sp = assets / stale
+            if sp.exists():
+                sp.unlink()
+        state.bg_filename = "bg_original.png"
+        state.bg_width = bw
+        state.bg_height = bh
+        state.preview_width, state.preview_height = preview_im.size
+        bg_arr = np.array(preview_im.convert("RGB"), dtype=np.uint8)
+        state.ambient_sample = sample_ambient_around_bbox(bg_arr, state.bbox)
+        lx, ly, lz = estimate_auto_light(bg_arr.astype(np.float32) / 255.0)
+        state.fusion.light_x = lx
+        state.fusion.light_y = ly
+        state.fusion.light_z = lz
+
+    # 2. Import character layer (preserving PSD placement coordinates)
+    char_img = extracted.get("char_img")
+    if char_img is not None:
+        for stale in ("char_holes.png", "ai_relit_crop.jpg", "ai_relit_meta.json"):
+            sp = assets / stale
+            if sp.exists():
+                sp.unlink()
+        for dp in assets.glob("char_depth_v*.png"):
+            try:
+                dp.unlink()
+            except Exception:
+                pass
+        state.fusion.has_ai_relight_cache = False
+        state.fusion.ai_relight_enabled = False
+        state.upscale_factor = 1
+
+        cw, ch = char_img.size
+        state.char_filename = "char_original.png"
+        state.char_width = cw
+        state.char_height = ch
+
+        tf = extracted.get("transform")
+        if tf is not None and bg_img is not None:
+            state.transform = CharacterTransform(
+                cx=tf["cx"],
+                cy=tf["cy"],
+                scale=tf["scale"],
+                rotation=0.0,
+                flip_x=False,
+            )
+
+        if has_meaningful_alpha(char_img):
+            rgba = char_img.convert("RGBA")
+            rgba.convert("RGB").save(assets / "char_original.png", format="PNG")
+            rgba.getchannel("A").save(assets / "char_alpha_raw.png", format="PNG")
+            state = store.save(state)
+            return _rebuild_cutout(project_id, state)
+        else:
+            rgb = char_img.convert("RGB")
+            rgb.save(assets / "char_original.png", format="PNG")
+            Image.new("L", (cw, ch), 255).save(assets / "char_alpha_raw.png", format="PNG")
+            state = store.save(state)
+            if req.auto_matting:
+                return await run_in_threadpool(run_matting, project_id, None)
+            return _rebuild_cutout(project_id, state)
+
+    return store.save(state)
+
+
+@app.post("/api/projects/{project_id}/export/psd")
+def export_project_psd(project_id: str, req: PsdExportRequest):
+    """Export layered .psd (aligned for Photoshop round-trip editing)."""
+    try:
+        state = store.get(project_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    pdir = store.project_dir(project_id)
+    assets = pdir / "assets"
+    exports_dir = pdir / "exports"
+    exports_dir.mkdir(parents=True, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    layers: list[PsdLayerSpec] = []
+
+    if req.mode == "cutout_only" or not state.bg_filename:
+        cutout_path = assets / "char_cutout.png"
+        orig_path = assets / "char_original.png"
+        if not cutout_path.exists():
+            raise HTTPException(status_code=400, detail="当前没有可导出的角色抠图")
+        cutout_arr = np.array(Image.open(cutout_path).convert("RGBA"), dtype=np.uint8)
+        out_h, out_w = int(cutout_arr.shape[0]), int(cutout_arr.shape[1])
+        if orig_path.exists():
+            orig_arr = np.array(Image.open(orig_path).convert("RGBA"), dtype=np.uint8)
+            layers.append(
+                PsdLayerSpec(
+                    name="原图（未抠图）",
+                    image=orig_arr,
+                    blend_mode="normal",
+                    opacity=255,
+                    visible=False,
+                    trim_transparent=False,
+                )
+            )
+        layers.append(
+            PsdLayerSpec(
+                name="[AniMelt] 抠图结果",
+                image=cutout_arr,
+                blend_mode="normal",
+                opacity=255,
+                visible=True,
+                trim_transparent=True,
+            )
+        )
+        out_path = exports_dir / f"animelt_cutout_{ts}.psd"
+    else:
+        bg_path = assets / state.bg_filename
+        if not bg_path.exists():
+            raise HTTPException(status_code=400, detail="未找到实景底图文件")
+        bg_img = Image.open(bg_path).convert("RGB")
+        orig_w, orig_h = bg_img.size
+        if req.mode == "aligned" and max(orig_w, orig_h) > req.max_side:
+            ratio = req.max_side / float(max(orig_w, orig_h))
+            bg_img = bg_img.resize(
+                (max(1, int(round(orig_w * ratio))), max(1, int(round(orig_h * ratio)))),
+                Image.Resampling.LANCZOS,
+            )
+
+        res = compose_layers(pdir, state, bg_img, auto_unload_depth=True)
+        out_w, out_h = int(res["width"]), int(res["height"])
+
+        if req.include_bg:
+            layers.append(
+                PsdLayerSpec(
+                    name="实景底图",
+                    image=(np.clip(res["bg_rgb"] * 255.0, 0, 255)).astype(np.uint8),
+                    blend_mode="normal",
+                    opacity=255,
+                    visible=True,
+                    trim_transparent=False,
+                )
+            )
+
+        if req.include_shadow and res["shadow_rgba"] is not None:
+            layers.append(
+                PsdLayerSpec(
+                    name="[AniMelt] 接触阴影 (正片叠底)",
+                    image=(np.clip(res["shadow_rgba"] * 255.0, 0, 255)).astype(np.uint8),
+                    blend_mode="multiply",
+                    opacity=255,
+                    visible=True,
+                    trim_transparent=True,
+                )
+            )
+
+        if req.include_raw_char and res["char_raw_rgba"] is not None:
+            layers.append(
+                PsdLayerSpec(
+                    name="原始角色（未打光对照）",
+                    image=(np.clip(res["char_raw_rgba"] * 255.0, 0, 255)).astype(np.uint8),
+                    blend_mode="normal",
+                    opacity=255,
+                    visible=False,
+                    trim_transparent=True,
+                )
+            )
+
+        if req.include_fused_char and res["char_fused_rgba"] is not None:
+            layers.append(
+                PsdLayerSpec(
+                    name="[AniMelt] 融合后角色",
+                    image=(np.clip(res["char_fused_rgba"] * 255.0, 0, 255)).astype(np.uint8),
+                    blend_mode="normal",
+                    opacity=255,
+                    visible=True,
+                    trim_transparent=True,
+                )
+            )
+
+        if req.include_depth and res["depth_gray"] is not None:
+            depth_u8 = np.clip(res["depth_gray"] * 255.0, 0, 255).astype(np.uint8)
+            layers.append(
+                PsdLayerSpec(
+                    name="[AniMelt] 深度图 (Depth)",
+                    image=depth_u8,
+                    blend_mode="normal",
+                    opacity=255,
+                    visible=False,
+                    trim_transparent=False,
+                )
+            )
+
+        if not layers:
+            raise HTTPException(status_code=400, detail="请至少勾选一个要导出的图层")
+
+        out_path = exports_dir / f"animelt_layers_{ts}.psd"
+
+    export_layered_psd(out_path, out_w, out_h, layers)
+    rel = out_path.relative_to(pdir).as_posix()
+    return {
+        "ok": True,
+        "filename": out_path.name,
+        "path": str(out_path.resolve()),
+        "url": f"/api/projects/{project_id}/files/{rel}",
+        "layer_count": len(layers),
     }
 
 

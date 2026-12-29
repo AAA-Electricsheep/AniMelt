@@ -1,19 +1,22 @@
 import React, { useRef, useState } from "react";
 import {
   Brush,
+  Copy,
   Crosshair,
   Download,
   Eraser,
   FlipHorizontal2,
   FolderOpen,
+  Layers,
   Move,
   RotateCcw,
   Sparkles,
   Trash2,
+  Upload,
   Wand2,
 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-import { api } from "../../api";
+import { api, resolveApiUrl } from "../../api";
 import { useWorkbenchStore } from "../../store/useWorkbenchStore";
 import type { ProjectState } from "../../types";
 import type { CanvasActions } from "../CanvasWorkspace";
@@ -60,6 +63,7 @@ export const StepCutoutPanel: React.FC<Props> = ({ actionsRef, onPersistPatch })
   );
 
   const erodeTimerRef = useRef<number | null>(null);
+  const quickCharInputRef = useRef<HTMLInputElement>(null);
   const [lastSavedCutout, setLastSavedCutout] = useState<string | undefined>(undefined);
   const [confirmClearOcc, setConfirmClearOcc] = useState(false);
   const [confirmClearChar, setConfirmClearChar] = useState(false);
@@ -67,6 +71,57 @@ export const StepCutoutPanel: React.FC<Props> = ({ actionsRef, onPersistPatch })
   if (!project) return null;
 
   const isLiteMode = health?.inference_backend === "onnx";
+
+  const handleQuickUploadChar = async (file: File) => {
+    try {
+      if (file.name.toLowerCase().endsWith(".psd")) {
+        setBusy("正在解析 PSD 图层...");
+        const info = await api.inspectPsd(project.id, file);
+        useWorkbenchStore.getState().setPendingPsd(info);
+        return;
+      }
+      setBusy("导入角色并自动抠图中...");
+      const updated = await api.uploadCharacter(project.id, file);
+      setProject(updated);
+      notify("success", "已完成 AI 抠图，可直接复制或导出 .psd 回 PS");
+    } catch (err) {
+      notify("error", `角色上传失败: ${(err as Error).message}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleCopyCutoutPng = async () => {
+    if (!project.has_cutout) return;
+    try {
+      const url = api.fileUrl(project.id, "assets/char_cutout.png", project.cutout_version);
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      notify("success", "已复制透明 PNG，切回 PS 按 Ctrl+V 即可贴入");
+    } catch (err) {
+      notify("error", `复制失败: ${(err as Error).message}`);
+    }
+  };
+
+  const handleExportCutoutPsd = async () => {
+    try {
+      setBusy("正在导出抠图 .psd...");
+      const res = await api.exportPsd(project.id, { mode: "cutout_only" });
+      useWorkbenchStore.getState().setLastExport(project.id, {
+        filename: res.filename,
+        url: resolveApiUrl(res.url),
+        path: res.path,
+      });
+      await api.revealExport(project.id, res.filename);
+      notify("success", `已导出 ${res.filename}（含原图与透明结果层）`);
+    } catch (err) {
+      notify("error", `导出 PSD 失败: ${(err as Error).message}`);
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const patchFusion = (patch: Partial<typeof project.fusion>) => {
     updateFusion(patch);
@@ -143,6 +198,59 @@ export const StepCutoutPanel: React.FC<Props> = ({ actionsRef, onPersistPatch })
 
   return (
     <>
+      <input
+        ref={quickCharInputRef}
+        type="file"
+        accept="image/*,.psd"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleQuickUploadChar(f);
+          e.target.value = "";
+        }}
+      />
+
+      {!project.has_cutout && !project.char_filename && (
+        <SectionCard title="独立抠图（免底图可用）">
+          <p className="text-[11px] text-zinc-400">
+            从 PS 裁切好角色后可直接导入或按 Ctrl+V 粘贴，抠完一键复制透明 PNG 或导出 .psd 回 PS。
+          </p>
+          <button
+            type="button"
+            onClick={() => quickCharInputRef.current?.click()}
+            className="w-full h-9 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 font-medium flex items-center justify-center gap-1.5 transition"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>导入图片或 .psd 开始抠图</span>
+          </button>
+        </SectionCard>
+      )}
+
+      {project.has_cutout && (
+        <SectionCard title="回传 Photoshop">
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={handleCopyCutoutPng}
+              className="h-8 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 font-medium flex items-center justify-center gap-1.5 text-[11px] transition"
+              title="将透明 PNG 写入剪贴板，切回 PS 按 Ctrl+V"
+            >
+              <Copy className="w-3.5 h-3.5" />
+              <span>复制透明 PNG</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCutoutPsd}
+              className="h-8 rounded-md bg-white/[0.08] hover:bg-white/[0.14] text-zinc-100 font-medium flex items-center justify-center gap-1.5 text-[11px] transition"
+              title="导出包含原图（隐藏）与透明抠图层的 .psd"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>导出 .psd</span>
+            </button>
+          </div>
+        </SectionCard>
+      )}
+
       <SectionCard
         title="摆位"
         action={
@@ -262,12 +370,30 @@ export const StepCutoutPanel: React.FC<Props> = ({ actionsRef, onPersistPatch })
           </button>
           <button
             type="button"
+            onClick={() => setTool("matting_erase")}
+            disabled={!project.has_cutout}
+            title={
+              !project.has_cutout
+                ? "还差：先完成角色抠图"
+                : "手动涂抹擦除残留的边缘杂点或白边"
+            }
+            className={`h-8 rounded-md flex items-center justify-center gap-1.5 text-[11px] font-medium transition disabled:opacity-35 ${
+              tool === "matting_erase"
+                ? "bg-zinc-100 text-zinc-950"
+                : "bg-white/[0.05] hover:bg-white/[0.09] text-zinc-300"
+            }`}
+          >
+            <Eraser className="w-3.5 h-3.5" />
+            <span>橡皮擦</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setTool("matting_restore")}
             disabled={!project.has_cutout}
             title={
               !project.has_cutout
                 ? "还差：先完成角色抠图"
-                : "涂抹被误抠穿的角色部位，从原图恢复回来"
+                : "涂抹被误擦或误抠穿的角色部位，从原图还原回来"
             }
             className={`h-8 rounded-md flex items-center justify-center gap-1.5 text-[11px] font-medium transition disabled:opacity-35 ${
               tool === "matting_restore"
@@ -276,7 +402,7 @@ export const StepCutoutPanel: React.FC<Props> = ({ actionsRef, onPersistPatch })
             }`}
           >
             <Brush className="w-3.5 h-3.5" />
-            <span>修补恢复</span>
+            <span>还原擦子</span>
           </button>
           <button
             type="button"

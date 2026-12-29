@@ -15,20 +15,20 @@ interface Props {
 
 const INSPECTOR_TITLE: Record<WorkflowStep, { title: string; subtitle: string }> = {
   source: {
-    title: "素材与生成",
-    subtitle: "导入实景照片与角色素材",
+    title: "素材与 PSD",
+    subtitle: "导入底图、角色或分层 .psd 工程",
   },
   cutout: {
-    title: "摆位与遮挡",
-    subtitle: "自由调整位置、抠图边缘与前景遮挡",
+    title: "抠图与摆位",
+    subtitle: "免底图独立抠图、发丝微调与前景遮挡",
   },
   grade: {
     title: "光影与胶片",
-    subtitle: "环境光融合、氛围滤镜与光学质感",
+    subtitle: "环境打光、阴影、胶片预设与分层 .psd 导出",
   },
   export: {
     title: "光影与胶片",
-    subtitle: "环境光融合、氛围滤镜与光学质感",
+    subtitle: "环境打光、阴影、胶片预设与分层 .psd 导出",
   },
 };
 

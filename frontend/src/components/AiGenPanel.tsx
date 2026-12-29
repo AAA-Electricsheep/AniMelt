@@ -204,7 +204,6 @@ export const AiGenPanel: React.FC<Props> = ({ onPersistPatch }) => {
   const [confirmDelPoseId, setConfirmDelPoseId] = useState<string | null>(null);
   const [promptTab, setPromptTab] = useState<PromptTab>("main");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [poseDragOver, setPoseDragOver] = useState(false);
   const [job, setJob] = useState<GenerationJobStatus | null>(null);
 
   const pollTimerRef = useRef<number | null>(null);
@@ -800,22 +799,7 @@ export const AiGenPanel: React.FC<Props> = ({ onPersistPatch }) => {
           }
         />
 
-        <div
-          onDragOver={(e) => {
-            e.preventDefault();
-            setPoseDragOver(true);
-          }}
-          onDragLeave={() => setPoseDragOver(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setPoseDragOver(false);
-            const f = e.dataTransfer.files?.[0];
-            if (f && f.type.startsWith("image/")) handleUploadCustomPose(f);
-          }}
-          className={`grid grid-cols-3 gap-1.5 rounded-md p-1 transition ${
-            poseDragOver ? "bg-white/[0.08] ring-1 ring-zinc-300" : "bg-[#0e0e10]"
-          }`}
-        >
+        <div className="grid grid-cols-3 gap-1.5 rounded-md p-1 bg-[#0e0e10]">
           {poses.map((pose) => {
             const selected = pg.enabled && pg.pose_id === pose.id;
             const selectedHidden = !pg.enabled && pg.pose_id === pose.id;

@@ -17,6 +17,8 @@ class CharacterTransform(BaseModel):
     scale: float = 0.65  # Character height as fraction of background height
     rotation: float = 0.0  # Degrees
     flip_x: bool = False
+    yaw: float = Field(0.0, ge=-15.0, le=15.0)  # 2.5D horizontal micro-rotation (deg)
+    pitch: float = Field(0.0, ge=-12.0, le=12.0)  # 2.5D vertical micro-rotation (deg)
 
 
 class MattingSettings(BaseModel):
@@ -39,6 +41,8 @@ class FusionSettings(BaseModel):
     light_strength: float = Field(0.75, ge=0.0, le=1.0)
     light_hardness: float = Field(0.35, ge=0.0, le=1.0)
     light_warmth: float = Field(0.0, ge=-1.0, le=1.0)
+    self_shadow: float = Field(0.42, ge=0.0, le=1.0)  # 2D screen-space depth self-shadow
+    use_dsine_normal: bool = True  # Prefer DSINE high-res surface normals when available
     chroma_protect: float = Field(0.82, ge=0.0, le=1.0)
     light_wrap: float = Field(0.60, ge=0.0, le=1.0)
     shadow_mode: Literal["none", "ground", "wall"] = "none"
@@ -287,3 +291,21 @@ class ExportRequest(BaseModel):
     max_side: int = Field(3500, ge=512, le=12000)
     format: Literal["png", "jpeg"] = "png"
     quality: int = Field(95, ge=50, le=100)
+
+
+class PsdImportRequest(BaseModel):
+    psd_token: str
+    char_layer_index: Optional[int] = None
+    bg_mode: Literal["none", "layer", "merged_others"] = "merged_others"
+    bg_layer_index: Optional[int] = None
+    auto_matting: bool = True
+
+
+class PsdExportRequest(BaseModel):
+    mode: Literal["aligned", "original", "cutout_only"] = "aligned"
+    max_side: int = Field(4096, ge=512, le=12000)
+    include_bg: bool = True
+    include_shadow: bool = True
+    include_fused_char: bool = True
+    include_raw_char: bool = False
+    include_depth: bool = False

@@ -11,6 +11,14 @@ import numpy as np
 from PIL import Image
 
 from backend.config import MODELS_CACHE_DIR, load_config
+from backend.core.geometry_25d import (
+    compute_screen_space_shadow,
+    da3_engine,
+    dsine_engine,
+    is_da3_available,
+    is_dsine_available,
+    normalize_depth_in_mask,
+)
 from backend.core.model_manager import resolve_effective_backend, select_onnx_providers
 from backend.models import FusionSettings, ProjectState
 
@@ -386,8 +394,15 @@ def ensure_char_depth(
     cutout_version: int,
     auto_unload: bool = False,
 ) -> np.ndarray:
-    """Compute or load cached character depth map (float32 [0,1], 1=closer)."""
-    cache_path = project_dir / "assets" / f"char_depth_v{cutout_version}.png"
+    """Compute or load cached character depth map (float32 [0,1], 1=closer).
+
+    Prefers DA3-SMALL in PyTorch mode (faster + cleaner 3D volume gradient), and always
+    normalizes strictly inside foreground alpha > 0.5 to avoid border extremes crushing range.
+    """
+    eff_backend = resolve_effective_backend(load_config().inference_backend)
+    use_da3 = eff_backend == "pytorch" and is_da3_available()
+    prefix = "char_depth_da3" if use_da3 else "char_depth"
+    cache_path = project_dir / "assets" / f"{prefix}_v{cutout_version}.png"
     cw, ch = cutout_pil.size
     if cache_path.exists():
         d_img = Image.open(cache_path).convert("L")
@@ -395,30 +410,93 @@ def ensure_char_depth(
             d_img = d_img.resize((cw, ch), Image.Resampling.BICUBIC)
         return np.array(d_img, dtype=np.float32) / 255.0
 
-    # Clean old cached versions
     assets_dir = project_dir / "assets"
-    for old in assets_dir.glob("char_depth_v*.png"):
+    for old in assets_dir.glob(f"{prefix}_v*.png"):
         try:
             old.unlink()
         except Exception:
             pass
 
+    rgba = cutout_pil.convert("RGBA")
+    alpha_full = np.array(rgba.split()[3], dtype=np.float32) / 255.0
     on_white = Image.new("RGB", (cw, ch), (255, 255, 255))
-    on_white.paste(cutout_pil, mask=cutout_pil.split()[3])
+    on_white.paste(rgba, mask=rgba.split()[3])
     max_s = max(cw, ch)
     if max_s > 768:
         r = 768.0 / max_s
-        inf_img = on_white.resize(
-            (max(64, int(cw * r)), max(64, int(ch * r))), Image.Resampling.LANCZOS
-        )
+        sw, sh = max(64, int(cw * r)), max(64, int(ch * r))
+        inf_img = on_white.resize((sw, sh), Image.Resampling.LANCZOS)
+        inf_alpha = cv2.resize(alpha_full, (sw, sh), interpolation=cv2.INTER_AREA)
     else:
         inf_img = on_white
-    d_small = depth_engine.predict_depth(inf_img, auto_unload=auto_unload)
+        inf_alpha = alpha_full
+
+    d_small: Optional[np.ndarray] = None
+    if use_da3:
+        try:
+            d_small = da3_engine.predict_depth(inf_img, alpha=inf_alpha, auto_unload=auto_unload)
+        except Exception:
+            d_small = None
+
+    if d_small is None:
+        raw_d = depth_engine.predict_depth(inf_img, auto_unload=auto_unload)
+        d_small = normalize_depth_in_mask(raw_d, alpha=inf_alpha)
+
     d_u8 = np.clip(d_small * 255.0, 0, 255).astype(np.uint8)
     Image.fromarray(d_u8, mode="L").save(cache_path, format="PNG")
     if d_small.shape[:2] != (ch, cw):
         return cv2.resize(d_small, (cw, ch), interpolation=cv2.INTER_CUBIC)
     return d_small
+
+
+def ensure_char_normal(
+    project_dir: Path,
+    cutout_pil: Image.Image,
+    cutout_version: int,
+    auto_unload: bool = False,
+) -> Optional[np.ndarray]:
+    """Compute or load cached DSINE surface normals (H, W, 3) float32 in AniMelt (+Z camera) frame.
+
+    Returns None in ONNX mode or when DSINE weights are absent so callers fall back seamlessly.
+    """
+    eff_backend = resolve_effective_backend(load_config().inference_backend)
+    if eff_backend != "pytorch" or not is_dsine_available():
+        return None
+
+    cache_path = project_dir / "assets" / f"char_normal_dsine_v{cutout_version}.npy"
+    cw, ch = cutout_pil.size
+    if cache_path.exists():
+        try:
+            arr = np.load(str(cache_path)).astype(np.float32)
+            if arr.ndim == 3 and arr.shape[2] == 3:
+                if arr.shape[:2] != (ch, cw):
+                    arr = cv2.resize(arr, (cw, ch), interpolation=cv2.INTER_LINEAR)
+                    arr /= np.maximum(np.linalg.norm(arr, axis=-1, keepdims=True), 1e-6)
+                return arr
+        except Exception:
+            pass
+
+    assets_dir = project_dir / "assets"
+    for old in assets_dir.glob("char_normal_dsine_v*.npy"):
+        try:
+            old.unlink()
+        except Exception:
+            pass
+
+    rgba = cutout_pil.convert("RGBA")
+    alpha_full = np.array(rgba.split()[3], dtype=np.float32) / 255.0
+    on_white = Image.new("RGB", (cw, ch), (255, 255, 255))
+    on_white.paste(rgba, mask=rgba.split()[3])
+    try:
+        normal = dsine_engine.predict_normal(on_white, alpha=alpha_full, max_side=1024, auto_unload=auto_unload)
+    except Exception:
+        return None
+
+    try:
+        np.save(str(cache_path), normal.astype(np.float16))
+    except Exception:
+        pass
+    return normal
 
 
 def estimate_auto_light(bg_rgb: np.ndarray) -> tuple[float, float, float]:
@@ -1024,6 +1102,89 @@ def _warp_gray_to_canvas(
     )
 
 
+def _enhance_dsine_with_silhouette_normals(
+    N_dsine: np.ndarray,
+    alpha: np.ndarray,
+    xy_gain: float = 1.65,
+) -> np.ndarray:
+    """Combine DSINE's crisp interior normals (hair/folds/face) with smooth silhouette pillow normals.
+
+    Raw DSINE normals on 2D anime art tend to stay near-frontal (median Nz ~0.81, 5th pct ~0.57),
+    which starves Fresnel rim lighting and flattens directional key contrast. Boosting tangential
+    (Nx, Ny) relief and blending silhouette pillow normals near the outer contour restores rich
+    golden backlit rims while keeping DSINE's fine interior shading intact.
+    """
+    h, w = alpha.shape[:2]
+    # 1. Boost interior tangential relief so directional key/shadow contrast stays crisp
+    nx = N_dsine[..., 0] * xy_gain
+    ny = N_dsine[..., 1] * xy_gain
+    nz = np.clip(N_dsine[..., 2], 0.05, 1.0)
+    n_len = np.sqrt(nx * nx + ny * ny + nz * nz) + 1e-6
+    N_boost = np.stack([nx / n_len, ny / n_len, nz / n_len], axis=-1).astype(np.float32)
+
+    # 2. Compute smooth outward silhouette pillow normals from alpha distance transform
+    a_bin = (alpha > 0.25).astype(np.uint8)
+    dist = cv2.distanceTransform(a_bin, cv2.DIST_L2, 5).astype(np.float32)
+    max_d = max(1.0, float(dist.max()))
+    norm_d = np.clip(dist / (max_d * 0.38), 0.0, 1.0)
+    pillow = np.sqrt(norm_d).astype(np.float32)
+    k = max(5, int(round(min(h, w) * 0.022)) | 1)
+    pillow_s = cv2.GaussianBlur(pillow, (k, k), 0)
+
+    gx = cv2.Sobel(pillow_s, cv2.CV_32F, 1, 0, ksize=5) / 16.0
+    gy = cv2.Sobel(pillow_s, cv2.CV_32F, 0, 1, ksize=5) / 16.0
+    p_scale = float(min(h, w)) * 0.036
+    px = -gx * p_scale
+    py = -gy * p_scale
+    pz = np.ones_like(px, dtype=np.float32)
+    p_len = np.sqrt(px * px + py * py + pz * pz) + 1e-6
+    N_pillow = np.stack([px / p_len, py / p_len, pz / p_len], axis=-1).astype(np.float32)
+
+    # 3. Blend silhouette pillow strongly near outer rim (norm_d -> 0), keep DSINE pure inside
+    edge_w = ((1.0 - norm_d) ** 1.6 * 0.78)[..., None].astype(np.float32)
+    N_mix = N_boost * (1.0 - edge_w) + N_pillow * edge_w
+    m_len = np.linalg.norm(N_mix, axis=-1, keepdims=True)
+    return (N_mix / np.maximum(m_len, 1e-6)).astype(np.float32)
+
+
+def _warp_normal_to_canvas(
+    normal_f32: np.ndarray,
+    state: ProjectState,
+    out_w: int,
+    out_h: int,
+) -> np.ndarray:
+    """Warp (H, W, 3) character-space normals into canvas space, applying 2D rotation to (Nx, Ny)."""
+    ch, cw = normal_f32.shape[:2]
+    target_char_h = max(1, int(round(state.transform.scale * out_h)))
+    target_char_w = max(1, int(round(target_char_h * (cw / max(1.0, float(ch))))))
+    resized = cv2.resize(normal_f32, (target_char_w, target_char_h), interpolation=cv2.INTER_LINEAR)
+    cx_px = state.transform.cx * out_w
+    cy_px = state.transform.cy * out_h
+    angle_rad = np.deg2rad(state.transform.rotation)
+    cos_a = float(np.cos(angle_rad))
+    sin_a = float(np.sin(angle_rad))
+    half_w = target_char_w * 0.5
+    half_h = target_char_h * 0.5
+    tx = cx_px - (cos_a * half_w - sin_a * half_h)
+    ty = cy_px - (sin_a * half_w + cos_a * half_h)
+    M = np.array([[cos_a, -sin_a, tx], [sin_a, cos_a, ty]], dtype=np.float32)
+    warped = cv2.warpAffine(
+        resized.astype(np.float32),
+        M,
+        (out_w, out_h),
+        flags=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=(0.0, 0.0, 1.0),
+    )
+    if abs(state.transform.rotation) > 1e-3:
+        nx = warped[..., 0] * cos_a - warped[..., 1] * sin_a
+        ny = warped[..., 0] * sin_a + warped[..., 1] * cos_a
+        warped[..., 0] = nx
+        warped[..., 1] = ny
+    norm = np.linalg.norm(warped, axis=-1, keepdims=True)
+    return (warped / np.maximum(norm, 1e-6)).astype(np.float32)
+
+
 def apply_auto_fusion(
     project_dir: Path,
     state: ProjectState,
@@ -1033,6 +1194,8 @@ def apply_auto_fusion(
     char_rgb: np.ndarray,
     char_a: np.ndarray,
     auto_unload_depth: bool = False,
+    pre_char_depth: Optional[np.ndarray] = None,
+    pre_char_normal: Optional[np.ndarray] = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Apply Route 1 (+ optional Route 2 IC-Light) physical auto-fusion.
 
@@ -1138,15 +1301,37 @@ def apply_auto_fusion(
         except Exception:
             active_ai_w = 0.0
 
-    # 4. Directional Sunlight & Backlit Rim Engine (cooperates with IC-Light base: anti-double-darkening!)
+    # 4. Directional Sunlight, DSINE Normals, 2D Depth Self-Shadow & Backlit Rim Engine
     if not preserve_native and strength > 1e-4 and fusion.light_strength > 1e-4:
-        char_depth = ensure_char_depth(
-            project_dir, char_pil, state.cutout_version, auto_unload=auto_unload_depth
+        char_depth = (
+            pre_char_depth
+            if pre_char_depth is not None
+            else ensure_char_depth(
+                project_dir, char_pil, state.cutout_version, auto_unload=auto_unload_depth
+            )
         )
         if state.transform.flip_x:
             char_depth = char_depth[:, ::-1]
         depth_canvas = _warp_gray_to_canvas(char_depth, state, out_w, out_h)
-        N = depth_to_smooth_normals(depth_canvas, char_a, strength=2.8)
+
+        char_normal: Optional[np.ndarray] = None
+        if fusion.use_dsine_normal:
+            char_normal = (
+                pre_char_normal
+                if pre_char_normal is not None
+                else ensure_char_normal(
+                    project_dir, char_pil, state.cutout_version, auto_unload=auto_unload_depth
+                )
+            )
+        if char_normal is not None:
+            if state.transform.flip_x:
+                char_normal = char_normal[:, ::-1, :].copy()
+                char_normal[..., 0] = -char_normal[..., 0]
+            N_raw = _warp_normal_to_canvas(char_normal, state, out_w, out_h)
+            N = _enhance_dsine_with_silhouette_normals(N_raw, char_a, xy_gain=1.65)
+        else:
+            N = depth_to_smooth_normals(depth_canvas, char_a, strength=2.8)
+
         line_protect = _extract_lineart_protect_mask(out_rgb, char_a)[..., None]
 
         L = lighting["light_dir"]
@@ -1155,12 +1340,27 @@ def apply_auto_fusion(
         backlit = float(np.clip(-lz / 0.85, 0.0, 1.0))
         hardness = float(np.clip(fusion.light_hardness, 0.0, 1.0))
         warmth = float(np.clip(fusion.light_warmth, -1.0, 1.0))
+        self_shadow_w = float(np.clip(getattr(fusion, "self_shadow", 0.42), 0.0, 1.0))
 
         ndotl = np.clip(N[..., 0] * L[0] + N[..., 1] * L[1] + N[..., 2] * L[2], -1.0, 1.0)
         soft_key = np.clip((ndotl + 0.30) / 1.30, 0.0, 1.0) ** 0.85
-        t_hard = np.clip((ndotl - 0.02) / 0.36, 0.0, 1.0)
-        hard_key = t_hard * t_hard * (3.0 - 2.0 * t_hard)
+        # Anime Toon Ramp Sigmoid for crisp cel terminator when hardness rises (DSINE-optimized)
+        toon_slope = 5.5 + 4.5 * hardness
+        hard_key = (1.0 / (1.0 + np.exp(-toon_slope * (ndotl - 0.04)))).astype(np.float32)
         key_factor = soft_key * (1.0 - hardness) + hard_key * hardness
+
+        # 2D Screen-Space Depth Self-Shadowing (Raymarch along 2D light vector)
+        if self_shadow_w > 1e-3:
+            shadow_vis = compute_screen_space_shadow(
+                depth_canvas,
+                char_a,
+                light_dir_xy=(float(L2d[0]), float(L2d[1])),
+                light_z_slope=0.011,
+                steps=20,
+            )
+            eff_vis = (1.0 - self_shadow_w) + self_shadow_w * shadow_vis
+            key_factor = key_factor * eff_vis
+
         shadow_side = 1.0 - key_factor
 
         # Albedo-safe sun color + user warmth override (warm golden sun <-> cool moonlight)

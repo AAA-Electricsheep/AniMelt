@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { Download, FolderOpen, Upload } from "lucide-react";
+import { Download, FolderOpen, Layers, Upload } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { api, resolveApiUrl } from "../../api";
 import { useWorkbenchStore } from "../../store/useWorkbenchStore";
@@ -38,10 +38,42 @@ export const StepExportPanel: React.FC<Props> = ({ actionsRef }) => {
   const [exportMode, setExportMode] = useState<"aligned" | "original">("original");
   const [exportMaxSide, setExportMaxSide] = useState(3500);
   const [exportFormat, setExportFormat] = useState<"png" | "jpeg">("png");
+  const [psdIncludeBg, setPsdIncludeBg] = useState(true);
+  const [psdIncludeShadow, setPsdIncludeShadow] = useState(true);
+  const [psdIncludeFusedChar, setPsdIncludeFusedChar] = useState(true);
+  const [psdIncludeRawChar, setPsdIncludeRawChar] = useState(false);
+  const [psdIncludeDepth, setPsdIncludeDepth] = useState(false);
   const bundleInputRef = useRef<HTMLInputElement>(null);
 
   if (!project) return null;
   const lastExport = lastExportByProject[project.id] ?? null;
+
+  const handleExportPsd = async () => {
+    try {
+      setBusy("正在生成分层 .psd 文件...");
+      await actionsRef.current?.flushDirtyLayers();
+      const isCutoutOnly = !project.bg_filename;
+      const res = await api.exportPsd(project.id, {
+        mode: isCutoutOnly ? "cutout_only" : exportMode,
+        max_side: exportMaxSide,
+        include_bg: psdIncludeBg,
+        include_shadow: psdIncludeShadow,
+        include_fused_char: psdIncludeFusedChar,
+        include_raw_char: psdIncludeRawChar,
+        include_depth: psdIncludeDepth,
+      });
+      setLastExport(project.id, {
+        filename: res.filename,
+        url: resolveApiUrl(res.url),
+        path: res.path,
+      });
+      notify("success", `分层 PSD 已导出（${res.layer_count} 层）：${res.filename}`);
+    } catch (err) {
+      notify("error", `PSD 导出失败: ${(err as Error).message}`);
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const handleExport = async () => {
     try {
@@ -92,6 +124,77 @@ export const StepExportPanel: React.FC<Props> = ({ actionsRef }) => {
         className="hidden"
         onChange={handleImportBundle}
       />
+
+      <SectionCard title="导出分层 PSD（回 PS 精修）" badge="原位对齐">
+        {project.bg_filename ? (
+          <div className="space-y-1.5 text-[11px] text-zinc-300">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={psdIncludeBg}
+                onChange={(e) => setPsdIncludeBg(e.target.checked)}
+                className="accent-zinc-200"
+              />
+              <span>实景底图</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={psdIncludeShadow}
+                onChange={(e) => setPsdIncludeShadow(e.target.checked)}
+                className="accent-zinc-200"
+              />
+              <span>接触阴影（自动设为正片叠底）</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={psdIncludeFusedChar}
+                onChange={(e) => setPsdIncludeFusedChar(e.target.checked)}
+                className="accent-zinc-200"
+              />
+              <span>融合后角色（透明独立层）</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={psdIncludeRawChar}
+                onChange={(e) => setPsdIncludeRawChar(e.target.checked)}
+                className="accent-zinc-200"
+              />
+              <span className="text-zinc-400">原始角色对照层（默认隐藏）</span>
+            </label>
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={psdIncludeDepth}
+                onChange={(e) => setPsdIncludeDepth(e.target.checked)}
+                className="accent-zinc-200"
+              />
+              <span className="text-zinc-400">深度图 Depth（需已生成缓存）</span>
+            </label>
+          </div>
+        ) : (
+          <p className="text-[11px] text-zinc-400">
+            当前为单图抠图模式，将导出「原图（隐藏）+ 抠图结果（透明层）」。
+          </p>
+        )}
+
+        <button
+          type="button"
+          onClick={handleExportPsd}
+          disabled={!project.bg_filename && !project.has_cutout}
+          title={
+            !project.bg_filename && !project.has_cutout
+              ? "还差：先导入底图或角色抠图"
+              : "导出分层 .psd 文件，拖回 Photoshop 继续编辑"
+          }
+          className="w-full h-9 rounded-md bg-zinc-100 hover:bg-white disabled:opacity-30 disabled:cursor-not-allowed text-zinc-950 font-medium flex items-center justify-center gap-1.5 transition"
+        >
+          <Layers className="w-3.5 h-3.5" />
+          <span>导出分层 .psd</span>
+        </button>
+      </SectionCard>
 
       <SectionCard title="导出图像">
         <SegmentedControl

@@ -13,6 +13,7 @@ import type { LayerName, ProjectState, SamPoint } from "../types";
 import { CanvasFloatingBar } from "./canvas/CanvasFloatingBar";
 import { CanvasModeDock } from "./canvas/CanvasModeDock";
 import { CanvasStatusBar } from "./canvas/CanvasStatusBar";
+import { StandaloneCutoutEditor } from "./canvas/StandaloneCutoutEditor";
 
 export interface CanvasActions {
   undo: () => void;
@@ -32,6 +33,7 @@ interface UndoEntry {
 }
 
 const BRUSH_TOOLS = new Set([
+  "matting_erase",
   "matting_restore",
   "brush_erase",
   "brush_restore",
@@ -42,6 +44,8 @@ const BRUSH_TOOLS = new Set([
 
 export const CanvasWorkspace: React.FC<Props> = ({ actionsRef, onPersistPatch }) => {
   const {
+    viewMode,
+    activeToolId,
     project,
     step,
     sourceMode,
@@ -51,6 +55,9 @@ export const CanvasWorkspace: React.FC<Props> = ({ actionsRef, onPersistPatch })
     showBBox,
     valueCheckMode,
     compareRawMode,
+    transformLocked,
+    transformDirtyForFusion,
+    lightDragEnabled,
     bboxPresetId,
     samMode,
     occlusionReloadTick,
@@ -66,6 +73,8 @@ export const CanvasWorkspace: React.FC<Props> = ({ actionsRef, onPersistPatch })
     updateFusion,
   } = useWorkbenchStore(
     useShallow((s) => ({
+      viewMode: s.viewMode,
+      activeToolId: s.activeToolId,
       project: s.project,
       step: s.step,
       sourceMode: s.sourceMode,
@@ -75,6 +84,9 @@ export const CanvasWorkspace: React.FC<Props> = ({ actionsRef, onPersistPatch })
       showBBox: s.showBBox,
       valueCheckMode: s.valueCheckMode,
       compareRawMode: s.compareRawMode,
+      transformLocked: s.transformLocked,
+      transformDirtyForFusion: s.transformDirtyForFusion,
+      lightDragEnabled: s.lightDragEnabled,
       bboxPresetId: s.bboxPresetId,
       samMode: s.samMode,
       occlusionReloadTick: s.occlusionReloadTick,
@@ -102,7 +114,6 @@ export const CanvasWorkspace: React.FC<Props> = ({ actionsRef, onPersistPatch })
   const fusionPreviewImgRef = useRef<HTMLImageElement | null>(null);
   const fusionReqSeqRef = useRef(0);
   const [fusionLoading, setFusionLoading] = useState(false);
-  const [canvasDragOver, setCanvasDragOver] = useState(false);
   const bgDepthDataRef = useRef<{ key: string; w: number; h: number; lum: Uint8Array } | null>(null);
   const depthMaskCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -551,7 +562,18 @@ export const CanvasWorkspace: React.FC<Props> = ({ actionsRef, onPersistPatch })
   ]);
 
   // Fetch WYSIWYG backend fusion preview in Step 3 & Step 4
+  // Pause backend relighting while user is freely repositioning the character;
+  // immediately switch to 60fps frontend live canvas and recompute once locked.
   useEffect(() => {
+    if (transformDirtyForFusion) {
+      if (fusionPreviewImgRef.current !== null) {
+        fusionPreviewImgRef.current = null;
+        setRenderTick((t) => t + 1);
+      }
+      fusionReqSeqRef.current += 1;
+      setFusionLoading(false);
+      return;
+    }
     if (
       !project ||
       !project.bg_filename ||
@@ -593,6 +615,8 @@ export const CanvasWorkspace: React.FC<Props> = ({ actionsRef, onPersistPatch })
     return () => window.clearTimeout(timer);
   }, [
     step,
+    transformLocked,
+    transformDirtyForFusion,
     project?.id,
     project?.bg_filename,
     project?.has_cutout,
@@ -602,6 +626,8 @@ export const CanvasWorkspace: React.FC<Props> = ({ actionsRef, onPersistPatch })
     project?.transform.scale,
     project?.transform.rotation,
     project?.transform.flip_x,
+    project?.transform.yaw,
+    project?.transform.pitch,
     project?.fusion?.enabled,
     project?.fusion?.strength,
     project?.fusion?.light_mode,
@@ -612,6 +638,8 @@ export const CanvasWorkspace: React.FC<Props> = ({ actionsRef, onPersistPatch })
     project?.fusion?.light_strength,
     project?.fusion?.light_hardness,
     project?.fusion?.light_warmth,
+    project?.fusion?.self_shadow,
+    project?.fusion?.use_dsine_normal,
     project?.fusion?.chroma_protect,
     project?.fusion?.light_wrap,
     project?.fusion?.shadow_mode,
@@ -737,7 +765,10 @@ export const CanvasWorkspace: React.FC<Props> = ({ actionsRef, onPersistPatch })
   const undo = useCallback(() => {
     const curTool = useWorkbenchStore.getState().tool;
     const curProj = useWorkbenchStore.getState().project;
-    if ((curTool === "magic_wand" || curTool === "matting_restore") && curProj?.has_cutout) {
+    if (
+      (curTool === "magic_wand" || curTool === "matting_erase" || curTool === "matting_restore") &&
+      curProj?.has_cutout
+    ) {
       api
         .undoMatting(curProj.id)
         .then((res) => {
@@ -1028,24 +1059,6 @@ export const CanvasWorkspace: React.FC<Props> = ({ actionsRef, onPersistPatch })
     [project, updateBBox, onPersistPatch]
   );
 
-  const handleCanvasDropBg = async (e: React.DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setCanvasDragOver(false);
-    if (!project || project.bg_filename) return;
-    const file = e.dataTransfer.files?.[0];
-    if (!file || !file.type.startsWith("image/")) return;
-    try {
-      setBusy("上传并生成流畅预览中...");
-      const updated = await api.uploadBackground(project.id, file);
-      setProject(updated);
-      notify("success", `实景底图已导入 (${updated.bg_width}×${updated.bg_height})`);
-    } catch (err) {
-      notify("error", `底图上传失败: ${(err as Error).message}`);
-    } finally {
-      setBusy(null);
-    }
-  };
-
   const onMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (!project || !bgImgRef.current) return;
     const imgPos = clientToImage(e.clientX, e.clientY);
@@ -1075,7 +1088,7 @@ export const CanvasWorkspace: React.FC<Props> = ({ actionsRef, onPersistPatch })
 
     if (e.button !== 0) return;
 
-    if (step === "grade" && project.fusion?.enabled) {
+    if (step === "grade" && project.fusion?.enabled && lightDragEnabled) {
       const isOriginalLight =
         project.fusion.light_mode === "original" ||
         (Boolean(project.fusion.preserve_original_lighting) &&
@@ -1096,14 +1109,18 @@ export const CanvasWorkspace: React.FC<Props> = ({ actionsRef, onPersistPatch })
       return;
     }
 
-    if (tool === "matting_restore") {
+    if (tool === "matting_restore" || tool === "matting_erase") {
       dragModeRef.current = "matting_restore";
       mattingStrokePtsRef.current = [imgPos];
       scheduleCanvasDraw();
       return;
     }
 
-    if (tool === "move" && step === "cutout") {
+    if (tool === "move" && project.bg_filename && project.has_cutout) {
+      if (transformLocked) {
+        notify("info", "角色位置已锁定，点击顶部「已锁定」按钮解锁后可移动");
+        return;
+      }
       dragModeRef.current = "move";
       dragStartRef.current = {
         x: imgPos.x,
@@ -1336,12 +1353,15 @@ export const CanvasWorkspace: React.FC<Props> = ({ actionsRef, onPersistPatch })
           };
         });
         const radiusNorm = (brush.size * 0.5) / Math.max(1, Math.max(targetW, targetH));
+        const brushMode = tool === "matting_erase" ? "erase" : "restore";
         api
-          .applyMattingBrush(project.id, uvPoints, radiusNorm, "restore")
+          .applyMattingBrush(project.id, uvPoints, radiusNorm, brushMode)
           .then((res) => {
             setProject(res.state);
           })
-          .catch((err) => notify("error", `修补恢复失败: ${(err as Error).message}`));
+          .catch((err) =>
+            notify("error", `${brushMode === "erase" ? "橡皮擦擦除" : "还原擦子"}失败: ${(err as Error).message}`)
+          );
       }
     } else if (dragModeRef.current === "paint") {
       const layerMap: Record<string, LayerName> = {
@@ -1384,44 +1404,156 @@ export const CanvasWorkspace: React.FC<Props> = ({ actionsRef, onPersistPatch })
     setZoom(nextZoom);
   };
 
+  const isCharOnlyAtomicTool =
+    viewMode === "tool" && (activeToolId === "matting" || activeToolId === "upscale");
+  const isBgOnlyAtomicTool =
+    viewMode === "tool" && (activeToolId === "depth" || activeToolId === "film_grade");
+  const isDualSlotAtomicTool =
+    viewMode === "tool" &&
+    (activeToolId === "normal_relight" ||
+      activeToolId === "contact_shadow" ||
+      activeToolId === "sam");
+
+  const missingDualSlot: "bg" | "char" | null =
+    project
+      ? isDualSlotAtomicTool
+        ? project.has_cutout && !project.bg_filename
+          ? "bg"
+          : !project.has_cutout && project.bg_filename
+          ? "char"
+          : null
+        : viewMode === "workbench" && project.has_cutout && !project.bg_filename
+        ? "bg"
+        : null
+      : null;
+
+  const showCharCheckerboardPreview =
+    (isCharOnlyAtomicTool && Boolean(project?.has_cutout)) ||
+    (!project?.bg_filename && Boolean(project?.has_cutout) && !isBgOnlyAtomicTool);
+
+  const showEmptyOverlay = isCharOnlyAtomicTool
+    ? !project?.has_cutout
+    : isBgOnlyAtomicTool
+    ? !project?.bg_filename
+    : !project?.bg_filename && !project?.has_cutout;
+
+  const emptyHeadline =
+    viewMode === "tool" && activeToolId === "matting"
+      ? "点击选择角色图片或 .psd，或按 Ctrl+V 开始抠图与修边"
+      : viewMode === "tool" && activeToolId === "upscale"
+      ? "点击选择二次元立绘或 .psd，准备 2×/4× 保 Alpha 超分"
+      : viewMode === "tool" && activeToolId === "depth"
+      ? "点击选择目标图片或 .psd，提取灰度深度图"
+      : viewMode === "tool" && activeToolId === "sam"
+      ? "点击选择实景照片，用左键点选前景物体生成遮罩"
+      : viewMode === "tool" && activeToolId === "film_grade"
+      ? "点击选择图片或 .psd，实时套用 9 款胶片暗房预设"
+      : viewMode === "tool"
+      ? "点击导入图片或 .psd，也可在右侧分别导入角色与参考底图"
+      : step === "cutout"
+      ? "点击选择角色图片或 .psd 开始独立抠图"
+      : "点击选择实景照片或 .psd，或按 Ctrl+V 粘贴";
+
+  const emptySubline =
+    viewMode === "tool"
+      ? "单一工具模式 · 免建工程 · 完成后可一键复制回 PS 或送往下一工具"
+      : "支持分块自由使用 · 免底图可抠图 · 完成后导出分层 .psd 回 Photoshop";
+
   return (
     <div className="flex-1 h-full flex flex-col min-w-0 bg-[#0c0c0e]">
       <div
         ref={containerRef}
-        onDragOver={(e) => {
-          if (!project?.bg_filename) {
-            e.preventDefault();
-            setCanvasDragOver(true);
-          }
-        }}
-        onDragLeave={() => setCanvasDragOver(false)}
-        onDrop={handleCanvasDropBg}
         className="relative flex-1 min-h-0 studio-canvas-bg overflow-hidden select-none"
       >
-        {!project?.bg_filename && (
-          <div className="absolute inset-0 flex items-center justify-center p-6 z-10">
+        {showCharCheckerboardPreview && project && <StandaloneCutoutEditor />}
+
+        {missingDualSlot && project && (
+          <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-30 max-w-[92%] px-3.5 py-2 rounded-lg bg-[#18181b]/95 border border-amber-400/25 shadow-[0_12px_32px_rgba(0,0,0,0.65)] backdrop-blur-md flex flex-wrap items-center gap-3 text-[11.5px]">
+            <span className="text-zinc-200">
+              {missingDualSlot === "bg"
+                ? viewMode === "workbench"
+                  ? `已载入角色 (${project.char_width}×${project.char_height}) · 完整工作台还需导入背景图才能合成`
+                  : `已载入角色 (${project.char_width}×${project.char_height}) · 还差场景底图即可继续操作`
+                : activeToolId === "sam"
+                ? `已载入底图 (${project.bg_width}×${project.bg_height}) · 可补入主体角色对照前后遮挡`
+                : `已载入底图 (${project.bg_width}×${project.bg_height}) · 还差主体角色才能计算光影与投影`}
+            </span>
+            <label className="h-7 px-3 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 font-medium text-[11px] inline-flex items-center gap-1.5 cursor-pointer transition shrink-0">
+              <input
+                type="file"
+                accept="image/*,.psd"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  try {
+                    if (file.name.toLowerCase().endsWith(".psd")) {
+                      setBusy("正在解析 PSD 图层...");
+                      const info = await api.inspectPsd(project.id, file);
+                      useWorkbenchStore.getState().setPendingPsd(info);
+                      return;
+                    }
+                    if (missingDualSlot === "bg") {
+                      setBusy("正在导入参考底图...");
+                      const updated = await api.uploadBackground(project.id, file);
+                      setProject(updated);
+                      notify("success", "参考底图已补齐，光影与投影现已就绪");
+                    } else {
+                      setBusy("正在导入主体角色并自动抠图...");
+                      const updated = await api.uploadCharacter(project.id, file);
+                      setProject(updated);
+                      notify("success", "主体角色已补齐，光影与投影现已就绪");
+                    }
+                  } catch (err) {
+                    notify("error", `导入失败: ${(err as Error).message}`);
+                  } finally {
+                    setBusy(null);
+                  }
+                }}
+              />
+              <ImagePlus className="w-3.5 h-3.5" />
+              <span>{missingDualSlot === "bg" ? "补入参考底图 / .psd" : "补入主体角色 / .psd"}</span>
+            </label>
+            <span className="text-[10.5px] text-zinc-500 hidden sm:inline">或按 Ctrl+V 粘贴</span>
+          </div>
+        )}
+
+        {showEmptyOverlay && (
+          <div className="absolute inset-0 flex items-center justify-center p-6 pb-16 z-10 bg-[#0c0c0e]/95">
             <label
-              className={`max-w-sm w-full rounded-xl border border-dashed px-6 py-8 text-center transition cursor-pointer ${
-                canvasDragOver
-                  ? "bg-white/[0.07] border-zinc-200"
-                  : "bg-[#141416]/85 hover:bg-[#18181b]/90 border-white/[0.12] hover:border-white/[0.22]"
-              }`}
+              className="max-w-sm w-full rounded-xl border border-dashed px-6 py-8 text-center transition cursor-pointer bg-[#141416]/90 hover:bg-[#18181b] border-white/[0.12] hover:border-white/[0.22]"
             >
               <input
                 type="file"
-                accept="image/*"
+                accept="image/*,.psd"
                 className="hidden"
                 onChange={async (e) => {
                   const file = e.target.files?.[0];
                   e.target.value = "";
                   if (!file || !project) return;
                   try {
+                    if (file.name.toLowerCase().endsWith(".psd")) {
+                      setBusy("正在解析 PSD 图层...");
+                      const info = await api.inspectPsd(project.id, file);
+                      useWorkbenchStore.getState().setPendingPsd(info);
+                      return;
+                    }
+                    const uploadAsCharacter =
+                      isCharOnlyAtomicTool || (viewMode === "workbench" && step === "cutout");
+                    if (uploadAsCharacter) {
+                      setBusy("导入角色并自动抠图中...");
+                      const updated = await api.uploadCharacter(project.id, file);
+                      setProject(updated);
+                      notify("success", "已完成 AI 抠图，可直接复制或导出 .psd 回 PS");
+                      return;
+                    }
                     setBusy("上传并生成预览中...");
                     const updated = await api.uploadBackground(project.id, file);
                     setProject(updated);
-                    notify("success", `实景底图已导入 (${updated.bg_width}×${updated.bg_height})`);
+                    notify("success", `图片已导入 (${updated.bg_width}×${updated.bg_height})`);
                   } catch (err) {
-                    notify("error", `底图上传失败: ${(err as Error).message}`);
+                    notify("error", `导入失败: ${(err as Error).message}`);
                   } finally {
                     setBusy(null);
                   }
@@ -1430,12 +1562,8 @@ export const CanvasWorkspace: React.FC<Props> = ({ actionsRef, onPersistPatch })
               <div className="w-10 h-10 rounded-full bg-white/[0.06] border border-white/[0.08] flex items-center justify-center mx-auto mb-3">
                 <ImagePlus className="w-5 h-5 text-zinc-300" />
               </div>
-              <p className="text-xs font-medium text-zinc-100">
-                拖入实景照片开始，或点击选择图片
-              </p>
-              <p className="text-[11px] text-zinc-400 mt-1.5 leading-relaxed">
-                支持高分辨率原图直出 · 导入后可自由切换素材、摆位遮挡与胶片融合
-              </p>
+              <p className="text-xs font-medium text-zinc-100">{emptyHeadline}</p>
+              <p className="text-[11px] text-zinc-400 mt-1.5 leading-relaxed">{emptySubline}</p>
             </label>
           </div>
         )}

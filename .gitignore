@@ -17,6 +17,7 @@ frontend/dist/
 src-tauri/target/
 src-tauri/gen/
 *.exe
+*.lnk
 
 # Local runtime data, test cutouts, workflows & secrets
 config.local.json

@@ -8,7 +8,12 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from backend.core.auto_fusion import apply_auto_fusion
+from backend.core.auto_fusion import (
+    apply_auto_fusion,
+    ensure_char_depth,
+    ensure_char_normal,
+)
+from backend.core.geometry_25d import rotate_plan_a_continuous
 from backend.core.color_ops import (
     apply_bloom_halation,
     apply_color_grading,
@@ -156,16 +161,21 @@ def _apply_dissolve_effect(
     return np.clip(out_rgb, 0.0, 1.0), np.clip(out_a, 0.0, 1.0)
 
 
-def compose_canvas(
+def compose_layers(
     project_dir: Path,
     state: ProjectState,
     bg_img: Image.Image,
     auto_unload_depth: bool = False,
-) -> np.ndarray:
-    """Core compositing pipeline shared by live fusion preview and high-res export."""
+) -> dict:
+    """Core compositing pipeline returning both final composite and individual PS-ready layers."""
     out_w, out_h = bg_img.size
-    canvas_rgb = np.array(bg_img, dtype=np.float32) / 255.0
+    orig_bg_rgb = np.array(bg_img, dtype=np.float32) / 255.0
+    canvas_rgb = orig_bg_rgb.copy()
     masks_dir = project_dir / "masks"
+
+    char_raw_rgba: Optional[np.ndarray] = None
+    char_fused_rgba: Optional[np.ndarray] = None
+    shadow_rgba: Optional[np.ndarray] = None
 
     # 1. Manual contact shadow layer (below character, if any)
     contact_rgba = _load_optional_rgba(masks_dir / "contact_shadow.png", out_w, out_h)
@@ -179,6 +189,34 @@ def compose_canvas(
     cutout_path = project_dir / "assets" / "char_cutout.png"
     if state.has_cutout and cutout_path.exists():
         raw_char_img = Image.open(cutout_path).convert("RGBA")
+        pre_char_depth: Optional[np.ndarray] = None
+        pre_char_normal: Optional[np.ndarray] = None
+
+        # 2.0 Optional Plan A 2.5D Micro-Rotation (before flip/resize/composite, zero flying pixels)
+        yaw_deg = float(getattr(state.transform, "yaw", 0.0))
+        pitch_deg = float(getattr(state.transform, "pitch", 0.0))
+        if abs(yaw_deg) >= 0.05 or abs(pitch_deg) >= 0.05:
+            eff_yaw = -yaw_deg if state.transform.flip_x else yaw_deg
+            char_depth = ensure_char_depth(
+                project_dir, raw_char_img, state.cutout_version, auto_unload=auto_unload_depth
+            )
+            char_normal = (
+                ensure_char_normal(
+                    project_dir, raw_char_img, state.cutout_version, auto_unload=auto_unload_depth
+                )
+                if state.fusion.use_dsine_normal
+                else None
+            )
+            raw_rgba_u8 = np.array(raw_char_img, dtype=np.uint8)
+            rot_rgba_u8, pre_char_depth, pre_char_normal = rotate_plan_a_continuous(
+                raw_rgba_u8,
+                char_depth,
+                char_normal,
+                yaw_deg=eff_yaw,
+                pitch_deg=pitch_deg,
+            )
+            raw_char_img = Image.fromarray(rot_rgba_u8, mode="RGBA")
+
         char_img = (
             raw_char_img.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
             if state.transform.flip_x
@@ -232,6 +270,7 @@ def compose_canvas(
             0.0,
         )
         char_rgb = np.clip(char_rgb, 0.0, 1.0)
+        char_raw_rgba = np.dstack([char_rgb, char_a])
 
         # 2a. Route 1 + Route 2 Unified Physical Auto-Fusion Engine
         if state.fusion.enabled:
@@ -244,6 +283,8 @@ def compose_canvas(
                 char_rgb=char_rgb,
                 char_a=char_a,
                 auto_unload_depth=auto_unload_depth,
+                pre_char_depth=pre_char_depth,
+                pre_char_normal=pre_char_normal,
             )
         else:
             # Legacy manual grading/relight only when new Auto-Fusion is explicitly disabled
@@ -257,10 +298,10 @@ def compose_canvas(
                     color_hex=state.atmosphere.relight_color,
                 )
 
-        shadow_rgba = _load_optional_rgba(masks_dir / "paint_shadow.png", out_w, out_h)
-        if shadow_rgba is not None:
-            s_rgb = shadow_rgba[..., :3]
-            s_a = shadow_rgba[..., 3]
+        shadow_paint_rgba = _load_optional_rgba(masks_dir / "paint_shadow.png", out_w, out_h)
+        if shadow_paint_rgba is not None:
+            s_rgb = shadow_paint_rgba[..., :3]
+            s_a = shadow_paint_rgba[..., 3]
             mult = char_rgb * s_rgb
             char_rgb = _alpha_over(char_rgb, mult, s_a)
 
@@ -300,7 +341,28 @@ def compose_canvas(
         if occ_mask is not None:
             char_a = char_a * occ_mask
 
+        char_fused_rgba = np.dstack([np.clip(char_rgb, 0.0, 1.0), np.clip(char_a, 0.0, 1.0)])
+        bg_with_shadow = canvas_rgb.copy()
         canvas_rgb = _alpha_over(canvas_rgb, char_rgb, char_a)
+    else:
+        bg_with_shadow = canvas_rgb.copy()
+
+    # Extract standalone Multiply-ready shadow layer (manual contact + auto cast shadow)
+    shadow_diff = np.max(np.clip(orig_bg_rgb - bg_with_shadow, 0.0, 1.0), axis=-1)
+    if float(shadow_diff.max()) > 0.008:
+        denom = np.maximum(orig_bg_rgb, 0.04)
+        ratio = np.clip(bg_with_shadow / denom, 0.0, 1.0)
+        shd_a = np.clip(shadow_diff * 1.15, 0.0, 1.0)
+        # Keep subtle shadows crisp while dropping near-zero noise
+        shd_a = np.where(shd_a > 0.008, shd_a, 0.0)
+        # Since PSD layer uses Multiply mode, un-multiply ratio by alpha against white (1.0)
+        inv_a = np.maximum(shd_a[..., None], 1e-3)
+        shd_rgb = np.where(
+            shd_a[..., None] > 0.008,
+            np.clip(1.0 - (1.0 - ratio) / inv_a, 0.0, 1.0),
+            1.0,
+        )
+        shadow_rgba = np.dstack([shd_rgb, shd_a])
 
     # 3. Global optical finishing (Bloom/Halation -> Film Color Preset -> Vignette)
     if state.fusion.bloom_strength > 1e-4:
@@ -314,7 +376,31 @@ def compose_canvas(
     if state.global_effects.vignette_strength > 1e-4:
         canvas_rgb = apply_vignette(canvas_rgb, state.global_effects.vignette_strength)
 
-    return np.clip(canvas_rgb, 0.0, 1.0)
+    depth_path = project_dir / "assets" / "bg_depth.png"
+    depth_gray = _load_optional_mask(depth_path, out_w, out_h) if depth_path.exists() else None
+
+    return {
+        "composite_rgb": np.clip(canvas_rgb, 0.0, 1.0),
+        "bg_rgb": orig_bg_rgb,
+        "shadow_rgba": shadow_rgba,
+        "char_fused_rgba": char_fused_rgba,
+        "char_raw_rgba": char_raw_rgba,
+        "depth_gray": depth_gray,
+        "width": out_w,
+        "height": out_h,
+    }
+
+
+def compose_canvas(
+    project_dir: Path,
+    state: ProjectState,
+    bg_img: Image.Image,
+    auto_unload_depth: bool = False,
+) -> np.ndarray:
+    """Core compositing pipeline shared by live fusion preview and high-res export."""
+    return compose_layers(project_dir, state, bg_img, auto_unload_depth=auto_unload_depth)[
+        "composite_rgb"
+    ]
 
 
 def render_fusion_preview_jpeg(

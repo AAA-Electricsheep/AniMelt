@@ -17,3 +17,9 @@ opencv-python-headless>=4.10.0
 # Lightweight ONNX Inference (DirectML GPU acceleration on Windows)
 onnxruntime-directml>=1.19.0
 huggingface-hub>=0.26.0
+
+# Photoshop PSD Interop (Read/Write Layered .psd)
+psd-tools>=1.9.34
+pytoshop>=1.2.1
+packbits>=0.6
+six>=1.16.0

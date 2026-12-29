@@ -14,6 +14,9 @@ from backend.config import PROJECTS_DIR
 from backend.models import ProjectPatch, ProjectState
 
 
+SCRATCH_PROJECT_ID = "__toolbox_scratch__"
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -29,9 +32,11 @@ class ProjectStore:
     def state_path(self, project_id: str) -> Path:
         return self.project_dir(project_id) / "project.json"
 
-    def list_projects(self) -> List[ProjectState]:
+    def list_projects(self, include_scratch: bool = False) -> List[ProjectState]:
         items: List[ProjectState] = []
         for p in sorted(self.root.iterdir(), reverse=True):
+            if not include_scratch and p.name == SCRATCH_PROJECT_ID:
+                continue
             sp = p / "project.json"
             if p.is_dir() and sp.exists():
                 try:
@@ -40,6 +45,35 @@ class ProjectStore:
                     continue
         items.sort(key=lambda x: x.updated_at, reverse=True)
         return items
+
+    def ensure_scratch_project(self) -> ProjectState:
+        """Return the hidden scratch project used by standalone toolbox utilities."""
+        sp = self.state_path(SCRATCH_PROJECT_ID)
+        if sp.exists():
+            try:
+                return ProjectState.model_validate_json(sp.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        pdir = self.project_dir(SCRATCH_PROJECT_ID)
+        (pdir / "assets").mkdir(parents=True, exist_ok=True)
+        (pdir / "masks").mkdir(parents=True, exist_ok=True)
+        (pdir / "exports").mkdir(parents=True, exist_ok=True)
+        now = _now_iso()
+        state = ProjectState(
+            id=SCRATCH_PROJECT_ID,
+            name="工具箱临时草稿箱",
+            created_at=now,
+            updated_at=now,
+        )
+        self.save(state)
+        return state
+
+    def reset_scratch_project(self) -> ProjectState:
+        """Clear all assets and masks in the hidden scratch project for a clean single-tool launch."""
+        pdir = self.project_dir(SCRATCH_PROJECT_ID)
+        if pdir.exists():
+            shutil.rmtree(pdir, ignore_errors=True)
+        return self.ensure_scratch_project()
 
     def create_project(self, name: str = "未命名实景融合工程") -> ProjectState:
         pid = uuid.uuid4().hex[:10]
@@ -56,6 +90,13 @@ class ProjectStore:
         )
         self.save(state)
         return state
+
+    def reset_scratch_project(self) -> ProjectState:
+        """Clear all assets and masks in the hidden scratch project for a clean single-tool launch."""
+        pdir = self.project_dir(SCRATCH_PROJECT_ID)
+        if pdir.exists():
+            shutil.rmtree(pdir, ignore_errors=True)
+        return self.ensure_scratch_project()
 
     def get(self, project_id: str) -> ProjectState:
         sp = self.state_path(project_id)
