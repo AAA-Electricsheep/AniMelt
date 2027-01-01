@@ -41,3 +41,7 @@ AGENTS.md
 Thumbs.db
 .vscode/
 .idea/
+
+# Local reference images and discarded prototypes
+/docs/references/
+/tools/cutout/

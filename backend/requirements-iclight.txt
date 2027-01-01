@@ -1,4 +1,0 @@
-# 可选扩展：IC-Light AI 环境光场重打光（需先安装 PyTorch CUDA 与 requirements.txt）
-diffusers>=0.30.0
-accelerate>=1.0.0
-safetensors>=0.4.5

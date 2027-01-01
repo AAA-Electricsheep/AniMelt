@@ -31,14 +31,6 @@ class MattingEngine:
     def is_loaded(self) -> bool:
         return self._model is not None or self._onnx_session is not None
 
-    @property
-    def loaded_model_id(self) -> Optional[str]:
-        return self._model_id
-
-    @property
-    def active_backend(self) -> Optional[str]:
-        return self._backend
-
     def _ensure_loaded_pytorch(self, model_id: str) -> None:
         import torch
         from transformers import AutoModelForImageSegmentation
@@ -217,16 +209,6 @@ class MattingEngine:
 
 
 matting_engine = MattingEngine()
-
-
-def has_meaningful_alpha(img: Image.Image) -> bool:
-    """Check if an uploaded PNG already has transparent background pixels."""
-    if img.mode != "RGBA":
-        return False
-    alpha = np.array(img.getchannel("A"), dtype=np.uint8)
-    transparent_ratio = float(np.mean(alpha < 250))
-    opaque_ratio = float(np.mean(alpha > 20))
-    return transparent_ratio > 0.02 and opaque_ratio > 0.02
 
 
 def is_bw_manga_white_bg(rgb_img: Image.Image) -> bool:
@@ -614,7 +596,3 @@ def magic_wand_punch(
     removed_count = int(np.sum(region > 127))
     updated = np.maximum(existing_holes_u8, region)
     return updated, removed_count
-
-
-def save_rgba_png(rgba_u8: np.ndarray, path: Path) -> None:
-    Image.fromarray(rgba_u8, mode="RGBA").save(path, format="PNG")

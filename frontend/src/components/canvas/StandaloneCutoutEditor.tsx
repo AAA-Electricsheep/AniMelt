@@ -27,7 +27,7 @@ export const StandaloneCutoutEditor: React.FC = () => {
   const [previewPath, setPreviewPath] = useState<Array<{ x: number; y: number }>>([]);
   const [cursor, setCursor] = useState<{ x: number; y: number } | null>(null);
 
-  if (!project || !project.has_cutout) return null;
+  if (!project) return null;
 
   const isWand = tool === "magic_wand";
   const isErase = tool === "matting_erase";
@@ -55,7 +55,7 @@ export const StandaloneCutoutEditor: React.FC = () => {
       panStartRef.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
       return;
     }
-    if (e.button !== 0) return;
+    if (e.button !== 0 || useWorkbenchStore.getState().busy) return;
 
     const rel = getRel(e);
     if (!rel) return;
@@ -63,7 +63,7 @@ export const StandaloneCutoutEditor: React.FC = () => {
     if (isWand) {
       try {
         setBusy("魔棒清底中...");
-        const res = await api.magicWand(project.id, rel.u, rel.v, brush.wandTolerance, 1);
+        const res = await api.magicWand(project.id, rel.u, rel.v, brush.wandTolerance);
         setProject(res.state);
         if (res.removed_pixels > 0) {
           notify("success", `魔棒已清除 ${res.removed_pixels} 像素背景`);
@@ -119,7 +119,7 @@ export const StandaloneCutoutEditor: React.FC = () => {
     const pts = strokeRef.current.slice();
     strokeRef.current = [];
     setPreviewPath([]);
-    if (pts.length === 0) return;
+    if (pts.length === 0 || useWorkbenchStore.getState().busy) return;
 
     const img = imgRef.current;
     const dispMax = img ? Math.max(1, Math.max(img.clientWidth, img.clientHeight)) : 512;
@@ -202,6 +202,7 @@ export const StandaloneCutoutEditor: React.FC = () => {
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onPointerLeave={() => {
           setCursor(null);
           if (painting) handlePointerUp();
@@ -209,10 +210,10 @@ export const StandaloneCutoutEditor: React.FC = () => {
       >
         <img
           ref={imgRef}
-          src={api.fileUrl(project.id, "assets/char_cutout.png", project.cutout_version)}
+          src={api.imageUrl(project)}
           alt="透明角色预览"
           draggable={false}
-          className="max-h-[68vh] max-w-[70vw] object-contain block select-none"
+          className="max-h-[68vh] max-w-full object-contain block select-none"
         />
 
         {/* Stroke preview overlay */}
